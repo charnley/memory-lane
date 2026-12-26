@@ -10,10 +10,11 @@ Install `memory-lane` as a standalone tool with [uv](https://docs.astral.sh/uv/)
 uv tool install .
 ```
 
-After installation the `memory-lane` command is available globally:
+After installation two commands are available globally:
 
 ```bash
-memory-lane /path/to/photos
+memory-lane parse
+memory-lane move
 ```
 
 ### Development setup
@@ -38,6 +39,46 @@ Memory Lane CLI currently supports the following popular file formats:
 - **Videos:** MOV, MP4
 
 Support for additional formats may be added in the future. But probably not.
+
+## Google Photos / Google Takeout support
+
+Memory Lane can read the side-car JSON files that come with a Google Photos
+Takeout export (``*.supplemental-metadata.json``). If a photo or video does not
+have a usable embedded date, the capture date is read from the JSON metadata and
+used for the ``YYYY-MM-DD-HHMM-SS`` filename mapping. GPS coordinates are read
+from the same JSON (``geoData`` / ``geoDataExif``) or from embedded EXIF when
+available.
+
+The tool is designed to be Unix-friendly. Feed it a list of files from ``find``
+and it emits an audit CSV:
+
+```bash
+find /path/to/dump -type f | memory-lane parse -o audit.csv 2>audit.log
+```
+
+The audit CSV contains one row per supported file with detected dates,
+authors, GPS coordinates, a proposed ``best_name``, and a ``warnings`` column
+that flags missing metadata (``no_date``, ``no_author``, ``no_gps``).
+
+Because Google Photos Takeout often exports both originals *and* edited /
+enhanced variants (``foo.jpg``, ``foo-edited.jpg``, ``foo-EFFECTS.jpg``,
+``foo-MOTION.gif``), the audit CSV also includes ``group_key``, ``variant``,
+and ``group_size`` columns. Files that are variants of the same capture share
+``group_key``. You can review or edit the CSV before renaming:
+
+```bash
+# Flat output directory
+memory-lane move audit.csv /path/to/sorted --dry-run
+memory-lane move audit.csv /path/to/sorted
+
+# Or organize into year-month subfolders (e.g. sorted/2024-01/...)
+memory-lane move audit.csv /path/to/sorted --by-year-month
+```
+
+``parse`` checks every file path individually for its side-car JSON, so you can
+mix Takeout files with normal files and use ``find`` exactly the way you want.
+``move`` ignores the original folder structure and writes files straight into
+the target directory; grouping by date/location will come in a later version.
 
 ## MVP
 

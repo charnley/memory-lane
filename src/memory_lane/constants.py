@@ -17,5 +17,8 @@ EXIF_DEVICE_FINGERPRINT = "Software"
 EXIF_GPS_LAG = "GPS Latitude"
 EXIF_GPS_LONG = "GPS Longitude"
 
+# Google Photos / Google Takeout
+GOOGLE_PHOTOS_METADATA_SUFFIX = ".supplemental-metadata.json"
+
 # Formats
 DATE_FORMAT = "%Y-%m-%d-%H%M-%S"
