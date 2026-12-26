@@ -1,25 +1,65 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "memory-lane"
 version = "0.1.0"
-description = "A project to organize and relive memories through pictures."
-authors = [{ name = "Your Name", email = "your@email.com" }]
-requires-python = ">=3.8"
+description = "A CLI tool to organize and relive shared photo collections."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [
+    { name = "Jimmy C. Kromann" },
+]
+keywords = ["photos", "images", "metadata", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics",
+]
 dependencies = [
-    "pydantic",
-    "pillow-heif",
     "hachoir",
+    "matplotlib",
+    "pandas",
+    "pillow",
+    "pillow-heif",
 ]
 
 [project.optional-dependencies]
 test = [
     "pytest",
-    "pandas-stubs",
-    "uv",
-    "Pillow",
+    "pytest-cov",
+]
+dev = [
+    "black",
+    "build",
+    "flake8",
+    "isort",
+    "jupytext",
+    "jupyterlab",
+    "mypy",
+    "nbconvert",
+    "pre-commit",
+    "pytest",
+    "pytest-cov",
+    "twine",
 ]
 
 [project.scripts]
 memory-lane = "memory_lane.__main__:main"
+memory-lane-image = "memory_lane.image_funcs.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/charnley/memory-lane"
+Repository = "https://github.com/charnley/memory-lane"
+Issues = "https://github.com/charnley/memory-lane/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

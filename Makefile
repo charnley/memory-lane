@@ -4,9 +4,9 @@ python=./.venv/bin/python
 pytest=./.venv/bin/pytest
 package=memory_lane
 
-version_file1=./src/memory_lane/version.py
+version_file1=./pyproject.toml
 
-VERSION=$(shell cat ${version_file1} | egrep -o "([0-9]{1,}\.)+[0-9]{1,}")
+VERSION=$(shell sed -n 's/^version = "\([0-9]\+\.[0-9]\+\.[0-9]\+\)".*/\1/p' ${version_file1})
 VERSION_PATCH=$(shell echo ${VERSION} | cut -d'.' -f3)
 VERSION_MINOR=$(shell echo ${VERSION} | cut -d'.' -f2)
 VERSION_MAJOR=$(shell echo ${VERSION} | cut -d'.' -f1)
@@ -18,10 +18,8 @@ all: init
 
 init:
 	make .venv
-	uv pip install -r ./requirements.txt
-	uv pip install -e ".[test]"
-	# ${python} -m mypy --install-types
-	make .git/hooks/pre-commit
+	uv pip install -e ".[dev,test]"
+	uv run pre-commit install
 
 .git/hooks/pre-commit:
 	${python} -m pre_commit install
@@ -83,7 +81,7 @@ bump-version-major:
 
 set-version:
 	test ! -z "${VERSION}"
-	sed -i 's/\(^\|.*:\)__version__ = .*/__version__ = "${VERSION}"/' ${version_file1}
+	sed -i 's/^version = .*/version = "${VERSION}"/' ${version_file1}
 
 commit-tag-version:
 	# git tag --list | grep -qix "${VERSION}"
@@ -93,12 +91,12 @@ commit-tag-version:
 ## Clean
 
 clean:
-	find ./rmsd/ -type f \
+	find ./src/ -type f \
 		-name "*.so" \
 		-name "*.pyc" \
 		-name ".pyo" \
 		-delete
-	rm -rf ./rmsd/*.egg-info/
+	rm -rf ./src/*.egg-info/
 	rm -rf *.whl
 	rm -rf ./build/ ./__pycache__/
 	rm -rf ./dist/
