@@ -8,6 +8,8 @@ Typical workflow:
     memory-lane move audit.csv /path/to/sorted
     # or organize by year-month
     memory-lane move audit.csv /path/to/sorted --by-year-month
+    # skip Google Photos edited/motion/effects variants
+    memory-lane move audit.csv /path/to/sorted --skip-warnings google_variant
 """
 
 import argparse
@@ -33,9 +35,7 @@ _COLUMNS = [
     "year_month",
     "author",
     "hash",
-    "group_key",
-    "variant",
-    "group_size",
+    "origin",
     "best_name",
     "gps_latitude",
     "gps_longitude",
@@ -46,32 +46,29 @@ _COLUMNS = [
 _VARIANT_SUFFIX_RE = re.compile(r"(?i)-(?:edited|effects|motion|animation)$")
 
 
-def _variant_info(filename: str) -> tuple[str, str]:
-    """Return a (group_key, variant_label) for an image/video filename.
+def _origin(filename: str) -> str:
+    """Return whether a file looks like an original or a Google Photos variant.
 
-    Google Photos Takeout often exports both the original file and edited /
-    motion / effects variants (``foo-edited.jpg``, ``foo-MOTION.gif``, ...).
-    The group_key strips those suffixes so variants of the same capture can be
-    identified in the audit CSV.
+    Takeout frequently exports both the original file and a modified copy
+    (``foo-edited.jpg``, ``foo-EFFECTS.jpg``, ``foo-MOTION.gif``, ...). The
+    ``origin`` column makes it easy to spot those rows in the audit CSV.
     """
-    path = Path(filename)
-    stem = path.stem
-    variant = "original"
+    stem = Path(filename).stem
     while True:
         new_stem = _VARIANT_SUFFIX_RE.sub("", stem)
         if new_stem == stem:
-            break
+            return "original"
         lowered = stem.lower()
         if "-edited" in lowered:
-            variant = "edited"
-        elif "-effects" in lowered:
-            variant = "effects"
-        elif "-motion" in lowered:
-            variant = "motion"
-        elif "-animation" in lowered:
-            variant = "animation"
+            return "edited"
+        if "-effects" in lowered:
+            return "effects"
+        if "-motion" in lowered:
+            return "motion"
+        if "-animation" in lowered:
+            return "animation"
         stem = new_stem
-    return stem, variant
+    return "unknown"
 
 
 def _setup_logging(level_name: str) -> None:
@@ -125,7 +122,9 @@ def parse_media(args: argparse.Namespace) -> int:
             date_label = dt.strftime(DATE_FORMAT) if dt is not None else "unknown_date"
             best_name = f"{date_label}-{file_hash[:5]}{suffix}"
             year_month = dt.strftime("%Y-%m") if dt is not None else ""
-            group_key, variant = _variant_info(path.name)
+            origin = _origin(path.name)
+            if origin != "original":
+                warnings.append("google_variant")
 
             rows.append(
                 {
@@ -135,8 +134,7 @@ def parse_media(args: argparse.Namespace) -> int:
                     "year_month": year_month,
                     "author": author,
                     "hash": file_hash,
-                    "group_key": group_key,
-                    "variant": variant,
+                    "origin": origin,
                     "best_name": best_name,
                     "gps_latitude": lat,
                     "gps_longitude": lon,
@@ -148,12 +146,9 @@ def parse_media(args: argparse.Namespace) -> int:
             logging.error("Failed to parse %s: %s", path, exc)
 
     if rows:
-        df = pl.DataFrame(rows)
-        df = df.with_columns(pl.count("group_key").over("group_key").alias("group_size"))
-        df = df.select(_COLUMNS)
+        df = pl.DataFrame(rows, schema=_COLUMNS)
     else:
         df = pl.DataFrame([], schema={col: pl.String for col in _COLUMNS})
-        # datetime should be Datetime rather than String in empty schema
         df = df.with_columns(pl.col("datetime").cast(pl.Datetime))
 
     if args.output is None:
@@ -183,8 +178,14 @@ def move_media(args: argparse.Namespace) -> int:
         return 1
 
     args.target.mkdir(parents=True, exist_ok=True)
+    skip_tags = set(args.skip_warnings) if args.skip_warnings else set()
 
     for row in df.iter_rows(named=True):
+        warnings = str(row.get("warnings", ""))
+        if any(tag in warnings.split(",") for tag in skip_tags):
+            logging.debug("Skipping %s because of warning tag(s): %s", row["path"], warnings)
+            continue
+
         src = Path(str(row["path"]))
         dest_dir = _choose_destination(args, row)
         dest = dest_dir / str(row["best_name"])
@@ -257,6 +258,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--dry-run",
         action="store_true",
         help="Show what would be moved without renaming anything",
+    )
+    move_parser.add_argument(
+        "--skip-warnings",
+        action="append",
+        default=[],
+        help="Ignore rows with these warning tags (can be given multiple times). "
+        "Useful values: google_variant, no_date, no_author, no_gps.",
     )
     move_parser.add_argument(
         "--log-level",

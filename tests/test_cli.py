@@ -1,19 +1,26 @@
 """Tests for the Unix-friendly ``memory-lane parse`` / ``memory-lane move`` CLI."""
 
+import csv
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from PIL import ExifTags, Image
 
 from memory_lane.__main__ import main
 
 
+def _read_csv_rows(csv_path: Path) -> tuple[object, list[Any]]:
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        rows: list[Any] = list(reader)
+    return reader.fieldnames or [], rows
+
+
 def _read_csv_value(csv_path: Path, column: str, row_index: int = 0) -> str:
-    rows = csv_path.read_text(encoding="utf-8").strip().splitlines()
-    header = rows[0].split(",")
-    data = rows[row_index + 1].split(",")
-    return data[header.index(column)]
+    _header, rows = _read_csv_rows(csv_path)
+    return rows[row_index][column]
 
 
 def _make_takeout_meta(media_path: Path, timestamp: datetime) -> Path:
@@ -64,7 +71,7 @@ def test_parse_command_writes_audit_csv(tmp_path: Path) -> None:
     assert csv_path.is_file()
     text = csv_path.read_text(encoding="utf-8")
     assert (
-        "path,filename,datetime,year_month,author,hash,group_key,variant,group_size,best_name,gps_latitude,gps_longitude,has_takeout,warnings"
+        "path,filename,datetime,year_month,author,hash,origin,best_name,gps_latitude,gps_longitude,has_takeout,warnings"
         in text
     )
     assert "takeout.png" in text
@@ -100,21 +107,47 @@ def test_parse_command_detects_edited_variants(tmp_path: Path) -> None:
     edited = tmp_path / "photo-edited.jpg"
     _create_image(original, exif_datetime=taken)
     _create_image(edited)
-    # give edited a later mtime so it has a different hash / best_name
 
     csv_path = tmp_path / "audit.csv"
     main(["parse", str(original), str(edited), "--log-level", "ERROR", "-o", str(csv_path)])
 
-    original_key = _read_csv_value(csv_path, "group_key", row_index=0)
-    edited_key = _read_csv_value(csv_path, "group_key", row_index=1)
-    original_variant = _read_csv_value(csv_path, "variant", row_index=0)
-    edited_variant = _read_csv_value(csv_path, "variant", row_index=1)
-    group_size = _read_csv_value(csv_path, "group_size", row_index=0)
+    original_origin = _read_csv_value(csv_path, "origin", row_index=0)
+    edited_origin = _read_csv_value(csv_path, "origin", row_index=1)
+    edited_warnings = _read_csv_value(csv_path, "warnings", row_index=1)
 
-    assert original_key == edited_key, "original and edited should share a group_key"
-    assert original_variant == "original"
-    assert edited_variant == "edited"
-    assert group_size == "2"
+    assert original_origin == "original"
+    assert edited_origin == "edited"
+    assert "google_variant" in edited_warnings.split(",")
+
+
+def test_move_command_can_skip_google_variants(tmp_path: Path) -> None:
+    taken = datetime(2022, 5, 1, 10, 30, 0)
+    original = tmp_path / "source" / "photo.jpg"
+    edited = tmp_path / "source" / "photo-edited.jpg"
+    original.parent.mkdir(parents=True)
+    _create_image(original, exif_datetime=taken)
+    _create_image(edited)
+
+    csv_path = tmp_path / "audit.csv"
+    main(["parse", str(original), str(edited), "--log-level", "ERROR", "-o", str(csv_path)])
+
+    target = tmp_path / "sorted"
+    main(
+        [
+            "move",
+            str(csv_path),
+            str(target),
+            "--skip-warnings",
+            "google_variant",
+            "--log-level",
+            "ERROR",
+        ]
+    )
+
+    assert (target / _read_csv_value(csv_path, "best_name", row_index=0)).is_file()
+    # The edited variant should not have been moved.
+    assert not (target / _read_csv_value(csv_path, "best_name", row_index=1)).exists()
+    assert edited.exists()
 
 
 def test_move_command_renames_files_flat(tmp_path: Path) -> None:

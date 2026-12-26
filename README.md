@@ -60,11 +60,17 @@ The audit CSV contains one row per supported file with detected dates,
 authors, GPS coordinates, a proposed ``best_name``, and a ``warnings`` column
 that flags missing metadata (``no_date``, ``no_author``, ``no_gps``).
 
-Because Google Photos Takeout often exports both originals *and* edited /
-enhanced variants (``foo.jpg``, ``foo-edited.jpg``, ``foo-EFFECTS.jpg``,
-``foo-MOTION.gif``), the audit CSV also includes ``group_key``, ``variant``,
-and ``group_size`` columns. Files that are variants of the same capture share
-``group_key``. You can review or edit the CSV before renaming:
+Because Google Photos Takeout often exports both originals *and* Google-made
+variants (``foo.jpg``, ``foo-edited.jpg``, ``foo-EFFECTS.jpg``,
+``foo-MOTION.gif``), every row gets an ``origin`` column:
+
+- ``original`` – the untouched file
+- ``edited`` / ``effects`` / ``motion`` / ``animation`` – a Google Photos variant
+
+Google variants are also flagged in the ``warnings`` column as
+``google_variant``.
+
+You can review or edit the CSV before renaming:
 
 ```bash
 # Flat output directory
@@ -73,6 +79,9 @@ memory-lane move audit.csv /path/to/sorted
 
 # Or organize into year-month subfolders (e.g. sorted/2024-01/...)
 memory-lane move audit.csv /path/to/sorted --by-year-month
+
+# Skip Google Photos variants entirely during the move
+memory-lane move audit.csv /path/to/sorted --skip-warnings google_variant
 ```
 
 ``parse`` checks every file path individually for its side-car JSON, so you can
