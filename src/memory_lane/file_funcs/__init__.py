@@ -1,4 +1,4 @@
-"""File-level helpers: dates, GPS, renaming."""
+"""File-level helpers: dates and GPS."""
 
 import datetime
 import os
@@ -106,6 +106,11 @@ def get_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.datetim
     }
 
 
+def _same_date(a: datetime.datetime, b: datetime.datetime) -> bool:
+    """Return True if the calendar dates are at most one day apart (timezones differ)."""
+    return abs((a.date() - b.date()).days) <= 1
+
+
 def _group_dates(
     sources: Mapping[str, Optional[datetime.datetime]],
 ) -> list[list[datetime.datetime]]:
@@ -116,7 +121,7 @@ def _group_dates(
             continue
         added = False
         for cluster in clusters:
-            if all(abs((value - other).days) <= 1 for other in cluster):
+            if all(_same_date(value, other) for other in cluster):
                 cluster.append(value)
                 added = True
                 break
@@ -125,7 +130,7 @@ def _group_dates(
     return clusters
 
 
-def _select_capture_date(
+def select_capture_datetime(
     sources: dict[str, Optional[datetime.datetime]], suffix: str
 ) -> Optional[datetime.datetime]:
     """Pick a capture date from the available sources.
@@ -144,13 +149,15 @@ def _select_capture_date(
     if not usable:
         return None
 
-    clusters = _group_dates(usable)
+    # creationTime is when the file was uploaded to Google, not when it was taken.
+    # It is a last resort, and must not help outvote the camera.
+    clusters = _group_dates({k: v for k, v in usable.items() if k != "json_creation"})
     clusters.sort(key=lambda cluster: len(cluster), reverse=True)
-    if len(clusters[0]) >= 2:
+    if clusters and len(clusters[0]) >= 2:
         return clusters[0][0]
 
     if suffix.lower() in IMAGE_EXTENSIONS:
-        priority = ("embedded", "json_photo", "json_creation", "filename")
+        priority = ("embedded", "json_photo", "filename", "json_creation")
     else:
         priority = ("json_photo", "filename", "json_creation", "embedded")
     for source in priority:
@@ -165,7 +172,7 @@ def get_capture_datetime(file_path: Path) -> Optional[datetime.datetime]:
     Falls back to the file's modification time only through :func:`get_datetime`.
     """
     sources = get_datetime_sources(file_path)
-    return _select_capture_date(sources, file_path.suffix)
+    return select_capture_datetime(sources, file_path.suffix)
 
 
 def has_date_conflict(sources: Mapping[str, Optional[datetime.datetime]]) -> bool:
@@ -173,14 +180,17 @@ def has_date_conflict(sources: Mapping[str, Optional[datetime.datetime]]) -> boo
 
     This flags rows where, for example, the embedded metadata, Takeout JSON,
     and filename all tell different stories, so a human can decide which date
-    is correct.
+    is correct. The upload time and "clock not set" dates say nothing about when
+    the picture was taken, so they do not count.
     """
-    dates = [value.date() for value in sources.values() if value is not None]
-    if len(dates) < 2:
-        return False
+    dates = [
+        value
+        for key, value in sources.items()
+        if value is not None and key != "json_creation" and not _is_epoch_sentinel(value)
+    ]
     for i in range(len(dates)):
         for j in range(i + 1, len(dates)):
-            if abs((dates[i] - dates[j]).days) > 1:
+            if not _same_date(dates[i], dates[j]):
                 return True
     return False
 
@@ -206,7 +216,3 @@ def get_gps(file_path: Path) -> tuple[Optional[float], Optional[float]]:
         return image_funcs.get_exif_gps(file_path)
 
     return None, None
-
-
-def rename_file(path1: Path, path2: Path):
-    path1.rename(path2)

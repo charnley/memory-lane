@@ -5,14 +5,61 @@ import json
 from pathlib import Path
 from typing import Optional, Tuple
 
+from memory_lane.formats.google_photos.variants import original_name, split_counter
+
 GOOGLE_PHOTOS_METADATA_SUFFIX = ".supplemental-metadata.json"
 
 
+# Takeout cuts the side-car name, without ".json", to this many characters.
+_MAX_SIDECAR_STEM = 46
+
+
+def _title_matches(json_path: Path, filename: str) -> bool:
+    """Check a side-car's own ``title``, for when its filename is ambiguous."""
+    try:
+        title = json.loads(json_path.read_text(encoding="utf-8"))["title"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    # Takeout can also have cut the media filename, so compare what is left of it.
+    return isinstance(title, str) and title.startswith(Path(filename).stem)
+
+
+def _find_sidecar(folder: Path, filename: str) -> Optional[Path]:
+    exact = folder / f"{filename}{GOOGLE_PHOTOS_METADATA_SUFFIX}"
+    if exact.is_file():
+        return exact
+
+    # The counter moves: foo(1).jpg has foo.jpg.supplemental-metadata(1).json
+    base, counter = split_counter(filename)
+    full = base + GOOGLE_PHOTOS_METADATA_SUFFIX[: -len(".json")]
+    # Long names are cut short: <name>.supplemental-me.json, or just <name>.json
+    for length in range(len(full), len(base) - 1, -1):
+        candidate = folder / f"{full[:length]}{counter}.json"
+        if candidate.is_file():
+            return candidate
+
+    # Even the media name itself was cut. Similar names now share a prefix, so
+    # only accept the side-car if it says it belongs to this file.
+    if len(base) > _MAX_SIDECAR_STEM:
+        candidate = folder / f"{base[:_MAX_SIDECAR_STEM]}{counter}.json"
+        if candidate.is_file() and _title_matches(candidate, base):
+            return candidate
+    return None
+
+
 def find_takeout_metadata(media_path: Path) -> Optional[Path]:
-    """Return the path to a Takeout side-car JSON file for *media_path*, if it exists."""
-    candidate = media_path.parent / f"{media_path.name}{GOOGLE_PHOTOS_METADATA_SUFFIX}"
-    if candidate.is_file():
-        return candidate
+    """Return the path to a Takeout side-car JSON file for *media_path*, if it exists.
+
+    Edited variants have no side-car of their own and use that of the original.
+    """
+    names = [media_path.name]
+    original = original_name(media_path.name)
+    if original != media_path.name:
+        names.append(original)
+    for name in names:
+        found = _find_sidecar(media_path.parent, name)
+        if found is not None:
+            return found
     return None
 
 

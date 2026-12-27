@@ -10,11 +10,13 @@ Install `memory-lane` as a standalone tool with [uv](https://docs.astral.sh/uv/)
 uv tool install .
 ```
 
-After installation two commands are available globally:
+After installation these commands are available globally:
 
 ```bash
-memory-lane parse
-memory-lane move
+memory-lane parse    # write an audit CSV
+memory-lane move     # rename files according to the CSV
+memory-lane undo     # put moved files back
+memory-lane inspect  # show where the date of one file comes from
 ```
 
 ### Development setup
@@ -35,7 +37,7 @@ uv run pytest
 
 Memory Lane CLI currently supports the following popular file formats:
 
-- **Images:** JPG, JPEG, PNG
+- **Images:** JPG, JPEG, PNG, HEIC
 - **Videos:** MOV, MP4
 
 Support for additional formats may be added in the future. But probably not.
@@ -43,7 +45,8 @@ Support for additional formats may be added in the future. But probably not.
 ## Google Photos / Google Takeout support
 
 Memory Lane can read the side-car JSON files that come with a Google Photos
-Takeout export (``*.supplemental-metadata.json``). If a photo or video does not
+Takeout export (``*.supplemental-metadata.json``, including shortened and
+numbered names). If a photo or video does not
 have a usable embedded date, the capture date is read from the JSON metadata and
 used for the ``YYYY-MM-DD-HHMM-SS`` filename mapping. GPS coordinates are read
 from the same JSON (``geoData`` / ``geoDataExif``) or from embedded EXIF when
@@ -68,6 +71,9 @@ The audit CSV contains one row per supported file with detected dates,
 authors, GPS coordinates, a proposed ``best_name``, and a ``warnings`` column
 that flags missing metadata (``no_date``, ``no_author``, ``no_gps``).
 
+Files that cannot be read are listed with ``parse_failed`` in the ``errors``
+column. Unsupported file types are not listed, but ``parse`` logs how many there were.
+
 ### Date validation and conflicts
 
 Dates can come from four places: embedded metadata, Takeout JSON
@@ -75,6 +81,14 @@ Dates can come from four places: embedded metadata, Takeout JSON
 ``parse`` also writes every discovered date into a ``date_sources`` column
 (for example
 ``embedded=1946-03-23T15:51:15;json_photo=2012-03-23T15:50:44;filename=2012-03-23T16:50:44``).
+
+For photos the embedded date is EXIF ``DateTimeOriginal``, when the picture was
+taken, rather than ``DateTime``, which editing software updates. ``creationTime``
+is the upload time, so it is only used if there is nothing else, and it never
+counts as consensus or conflict.
+
+Known limitation: EXIF dates are local time and Takeout dates are UTC, so files
+without EXIF can be named some hours off.
 
 When multiple sources exist, ``parse`` looks for **consensus** (two or more
 sources that agree within a day). This fixes common container-metadata epoch
@@ -86,6 +100,10 @@ Obvious epoch-zero sentinels (``1904-01-01`` from an unset QuickTime clock,
 is kept. If two or more sources disagree by more than one day, a
 ``date_conflict`` **error** is added (separate ``errors`` column) so a human
 can pick the right date before running ``move``.
+
+``move`` leaves rows with an error where they are. To accept one, correct
+``best_name`` (and ``year_month``, for ``--by-year-month``) if needed and clear its
+``errors`` cell. Use ``--allow-errors`` to accept all of them as they are.
 
 ### Google Photos variants
 
@@ -112,6 +130,23 @@ memory-lane move audit.csv /path/to/sorted --by-year-month
 # Skip Google Photos variants entirely during the move
 memory-lane move audit.csv /path/to/sorted --skip-warnings google_variant
 ```
+
+### Safety
+
+- The whole CSV is checked first. If two different photos would get the same
+  name, or a file is already there, nothing is moved. ``--dry-run`` does the same check.
+- Existing files are never overwritten.
+- Exact duplicates are left where they are.
+- Moving to another disk copies the file and verifies it before removing the source.
+- The exit code is 1 if anything failed.
+
+Every run writes an undo log to the target folder:
+
+```bash
+memory-lane undo /path/to/sorted/memory-lane-undo-20240120-125642-000000.jsonl
+```
+
+Side-car JSON files are not moved.
 
 ``parse`` checks every file path individually for its side-car JSON, so you can
 mix Takeout files with normal files and use ``find`` exactly the way you want.

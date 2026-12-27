@@ -10,47 +10,52 @@ Typical workflow:
     memory-lane move audit.csv /path/to/sorted --by-year-month
     # skip Google Photos edited/motion/effects variants
     memory-lane move audit.csv /path/to/sorted --skip-warnings google_variant
+    # put everything back
+    memory-lane undo /path/to/sorted/memory-lane-undo-<time>.jsonl
 """
 
 import argparse
 import logging
+import shlex
 import sys
+from collections import Counter
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 import polars as pl
 
-from memory_lane import get_filename_hash
-from memory_lane.constants import DATE_FORMAT, SUPPORTED_EXTENSIONS
+from memory_lane import format_best_name, get_filename_hash
+from memory_lane.constants import SUPPORTED_EXTENSIONS
 from memory_lane.file_funcs import (
-    get_capture_datetime,
     get_datetime_sources,
     get_gps,
     has_date_conflict,
-    rename_file,
+    select_capture_datetime,
 )
 from memory_lane.formats.google_photos import find_takeout_metadata, origin
 from memory_lane.image_funcs import get_device_fingerprint
 from memory_lane.inspect import inspect_media
+from memory_lane.mover import build_plan, execute_plan, undo
 
 _LOG_FORMAT = "%(levelname)s: %(message)s"
 
-_COLUMNS = [
-    "path",
-    "filename",
-    "datetime",
-    "year_month",
-    "date_sources",
-    "author",
-    "hash",
-    "origin",
-    "best_name",
-    "gps_latitude",
-    "gps_longitude",
-    "has_takeout",
-    "warnings",
-    "errors",
-]
+# Explicit, because guessing types from the first rows fails on large collections.
+_SCHEMA: dict[str, Any] = {
+    "path": pl.String,
+    "filename": pl.String,
+    "datetime": pl.Datetime,
+    "year_month": pl.String,
+    "date_sources": pl.String,
+    "author": pl.String,
+    "hash": pl.String,
+    "origin": pl.String,
+    "best_name": pl.String,
+    "gps_latitude": pl.Float64,
+    "gps_longitude": pl.Float64,
+    "has_takeout": pl.Boolean,
+    "warnings": pl.String,
+    "errors": pl.String,
+}
 
 
 def _setup_logging(level_name: str) -> None:
@@ -72,79 +77,85 @@ def _iter_paths(files: list[str]) -> Iterable[Path]:
             logging.warning("Path not found or not a regular file: %s", path)
 
 
+def _parse_row(path: Path) -> dict:
+    """Extract everything the audit CSV needs to know about one file."""
+    suffix = path.suffix.lower()
+    file_hash = get_filename_hash(path)
+    sources = get_datetime_sources(path)
+    dt = select_capture_datetime(sources, suffix)
+    author = get_device_fingerprint(path)
+    lat, lon = get_gps(path)
+    origin_value = origin(path.name)
+
+    warnings: list[str] = []
+    errors: list[str] = []
+    if dt is None:
+        warnings.append("no_date")
+    if author is None:
+        warnings.append("no_author")
+    if lat is None or lon is None:
+        warnings.append("no_gps")
+    if origin_value != "original":
+        warnings.append("google_variant")
+    if has_date_conflict(sources):
+        errors.append("date_conflict")
+
+    return {
+        "path": str(path),
+        "filename": path.name,
+        "datetime": dt,
+        "year_month": dt.strftime("%Y-%m") if dt is not None else "",
+        "date_sources": ";".join(
+            f"{key}={value.isoformat()}" for key, value in sources.items() if value is not None
+        ),
+        "author": author,
+        "hash": file_hash,
+        "origin": origin_value,
+        "best_name": format_best_name(dt, file_hash, suffix),
+        "gps_latitude": lat,
+        "gps_longitude": lon,
+        "has_takeout": find_takeout_metadata(path) is not None,
+        "warnings": ",".join(warnings),
+        "errors": ",".join(errors),
+    }
+
+
 def parse_media(args: argparse.Namespace) -> int:
     """Read file paths, extract metadata, and write an audit CSV."""
     rows: list[dict] = []
+    unsupported: Counter[str] = Counter()
 
     for path in _iter_paths(args.files):
         suffix = path.suffix.lower()
         if suffix not in SUPPORTED_EXTENSIONS:
             logging.debug("Ignoring unsupported extension for %s", path)
+            if suffix != ".json":  # Side-cars are expected
+                unsupported[suffix or "(no extension)"] += 1
             continue
 
         try:
-            file_hash = get_filename_hash(path)
-            sources = get_datetime_sources(path)
-            dt = get_capture_datetime(path)
-            author = get_device_fingerprint(path)
-            lat, lon = get_gps(path)
-            meta_path = find_takeout_metadata(path)
-            has_takeout = meta_path is not None
-
-            warnings: list[str] = []
-            errors: list[str] = []
-            if dt is None:
-                warnings.append("no_date")
-            if author is None:
-                warnings.append("no_author")
-            if lat is None or lon is None:
-                warnings.append("no_gps")
-            if has_date_conflict(sources):
-                errors.append("date_conflict")
-
-            if warnings:
-                logging.warning("%s warnings: %s", path, ", ".join(warnings))
-            if errors:
-                logging.error("%s errors: %s", path, ", ".join(errors))
-
-            date_label = dt.strftime(DATE_FORMAT) if dt is not None else "unknown_date"
-            best_name = f"{date_label}-{file_hash[:5]}{suffix}"
-            year_month = dt.strftime("%Y-%m") if dt is not None else ""
-            origin_value = origin(path.name)
-            if origin_value != "original":
-                warnings.append("google_variant")
-
-            date_sources = ";".join(
-                f"{key}={value.isoformat()}" for key, value in sources.items() if value is not None
-            )
-
-            rows.append(
-                {
-                    "path": str(path),
-                    "filename": path.name,
-                    "datetime": dt,
-                    "year_month": year_month,
-                    "date_sources": date_sources,
-                    "author": author,
-                    "hash": file_hash,
-                    "origin": origin_value,
-                    "best_name": best_name,
-                    "gps_latitude": lat,
-                    "gps_longitude": lon,
-                    "has_takeout": has_takeout,
-                    "warnings": ",".join(warnings),
-                    "errors": ",".join(errors),
-                }
-            )
+            row = _parse_row(path)
         except Exception as exc:
             logging.error("Failed to parse %s: %s", path, exc)
+            # Keep the file in the CSV, so that it cannot be forgotten.
+            row = {
+                "path": str(path),
+                "filename": path.name,
+                "best_name": path.name,
+                "errors": "parse_failed",
+            }
+        else:
+            if row["warnings"]:
+                logging.warning("%s warnings: %s", path, row["warnings"])
+            if row["errors"]:
+                logging.error("%s errors: %s", path, row["errors"])
+        rows.append(row)
 
-    if rows:
-        df = pl.DataFrame(rows, schema=_COLUMNS)
-    else:
-        df = pl.DataFrame([], schema={col: pl.String for col in _COLUMNS})
-        df = df.with_columns(pl.col("datetime").cast(pl.Datetime))
+    if unsupported:
+        summary = ", ".join(f"{count} {suffix}" for suffix, count in unsupported.most_common())
+        logging.warning("Not in the CSV, unsupported file types: %s", summary)
 
+    df = pl.DataFrame(rows, schema=_SCHEMA)
     if args.output is None:
         df.write_csv(sys.stdout)
     else:
@@ -152,57 +163,66 @@ def parse_media(args: argparse.Namespace) -> int:
     return 0
 
 
-def _choose_destination(args: argparse.Namespace, row: dict[str, object]) -> Path:
-    """Pick the destination directory for a file."""
-    if args.by_year_month and row.get("year_month"):
-        return args.target / str(row["year_month"])
-    return args.target
-
-
 def move_media(args: argparse.Namespace) -> int:
     """Rename media files according to an audit CSV produced by ``parse``."""
     if not args.csv.is_file():
         logging.error("CSV file not found: %s", args.csv)
         return 1
+    try:
+        # Read everything as text: names and tags must never be guessed to be numbers.
+        df = pl.read_csv(args.csv, infer_schema=False)
+    except pl.exceptions.PolarsError as exc:
+        logging.error("Could not read %s: %s", args.csv, exc)
+        return 1
 
-    df = pl.read_csv(args.csv)
     missing_cols = {"path", "best_name"} - set(df.columns)
     if missing_cols:
         logging.error("CSV is missing required columns: %s", ", ".join(sorted(missing_cols)))
         return 1
 
-    args.target.mkdir(parents=True, exist_ok=True)
-    skip_tags = set(args.skip_warnings) if args.skip_warnings else set()
+    plan = build_plan(
+        df.iter_rows(named=True),
+        args.target,
+        by_year_month=args.by_year_month,
+        skip_warnings=args.skip_warnings,
+        allow_errors=args.allow_errors,
+    )
+    logging.info(
+        "Plan: %d to move, %d already done, %d exact duplicates left in place, "
+        "%d need review, %d filtered, %d missing",
+        len(plan.moves),
+        plan.already_done,
+        plan.duplicates,
+        plan.needs_review,
+        plan.filtered,
+        plan.missing,
+    )
+    if plan.problems:
+        for problem in plan.problems:
+            logging.error("%s", problem)
+        logging.error("Nothing was moved. Fix the CSV and try again.")
+        return 1
 
-    for row in df.iter_rows(named=True):
-        warnings = str(row.get("warnings", ""))
-        if any(tag in warnings.split(",") for tag in skip_tags):
-            logging.debug("Skipping %s because of warning tag(s): %s", row["path"], warnings)
-            continue
-
-        src = Path(str(row["path"]))
-        dest_dir = _choose_destination(args, row)
-        dest = dest_dir / str(row["best_name"])
-
-        if not src.exists():
-            logging.warning("Source file does not exist: %s", src)
-            continue
-        if src.resolve() == dest.resolve():
-            logging.debug("Skipping already-correct name: %s", src)
-            continue
-
-        if args.dry_run:
+    if args.dry_run:
+        for src, dest in plan.moves:
             logging.info("Would move %s -> %s", src, dest)
-            continue
+        return 1 if plan.missing else 0
 
-        try:
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            rename_file(src, dest)
-            logging.info("Moved %s -> %s", src, dest)
-        except Exception as exc:
-            logging.error("Failed to move %s: %s", src, exc)
+    moved, failed, log_path = execute_plan(plan, args.target)
+    logging.info("Moved %d files, %d failed", moved, failed)
+    if log_path is not None:
+        logging.info("Undo with: memory-lane undo %s", shlex.quote(str(log_path)))
+    return 1 if failed or plan.missing else 0
 
-    return 0
+
+def undo_media(args: argparse.Namespace) -> int:
+    """Reverse a previous ``move``."""
+    if not args.log.is_file():
+        logging.error("Undo log not found: %s", args.log)
+        return 1
+    restored, failed = undo(args.log)
+    logging.info("Restored %d files, %d failed", restored, failed)
+    return 1 if failed else 0
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -266,7 +286,23 @@ def main(argv: Optional[list[str]] = None) -> int:
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
         help="Logging verbosity",
     )
+    move_parser.add_argument(
+        "--allow-errors",
+        action="store_true",
+        help="Also move rows with something in the 'errors' column, such as date_conflict. "
+        "By default they stay put until you clear that cell in the CSV.",
+    )
     move_parser.set_defaults(func=move_media)
+
+    undo_parser = subparsers.add_parser("undo", help="Move files back using an undo log")
+    undo_parser.add_argument("log", type=Path, help="Undo log written by 'move'")
+    undo_parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Logging verbosity",
+    )
+    undo_parser.set_defaults(func=undo_media)
 
     inspect_parser = subparsers.add_parser(
         "inspect", help="Show every date source found in a single file"

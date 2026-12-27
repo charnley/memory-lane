@@ -20,6 +20,14 @@ from memory_lane.image_funcs import get_device_fingerprint
 
 BUF_SIZE = 65536
 
+_SCHEMA: dict[str, Any] = {
+    COLUMN_FILENAME: pl.String,
+    COLUMN_HASH: pl.String,
+    COLUMN_DATETIME: pl.Datetime,
+    COLUMN_AUTHOR: pl.String,
+    COLUMN_BEST_NAME: pl.String,
+}
+
 
 def enumerate_files(dir: Path, recursive: bool | None = None) -> pl.DataFrame:
     """Enumerate all supported media files under *dir*.
@@ -47,7 +55,7 @@ def enumerate_files(dir: Path, recursive: bool | None = None) -> pl.DataFrame:
         dt = get_datetime(x)
         author = get_device_fingerprint(x)
         rel_path = str(x.relative_to(dir))
-        best_name = _format_best_name(dt, file_hash, Path(rel_path).suffix)
+        best_name = format_best_name(dt, file_hash, Path(rel_path).suffix)
 
         rows.append(
             {
@@ -59,22 +67,7 @@ def enumerate_files(dir: Path, recursive: bool | None = None) -> pl.DataFrame:
             }
         )
 
-    df = pl.DataFrame(rows)
-    if rows:
-        df = df.select(
-            COLUMN_FILENAME, COLUMN_HASH, COLUMN_DATETIME, COLUMN_AUTHOR, COLUMN_BEST_NAME
-        )
-    else:
-        df = pl.DataFrame(
-            schema={
-                COLUMN_FILENAME: pl.String,
-                COLUMN_HASH: pl.String,
-                COLUMN_DATETIME: pl.Datetime,
-                COLUMN_AUTHOR: pl.String,
-                COLUMN_BEST_NAME: pl.String,
-            }
-        )
-    return df
+    return pl.DataFrame(rows, schema=_SCHEMA)
 
 
 def get_filename_hash(filename: Path) -> str:
@@ -112,17 +105,11 @@ def cut_duplicates(pdf: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
         unique_rows.append(best_row)
         duplicate_rows.extend(row for row in group if row is not best_row)
 
-    schema = {
-        COLUMN_FILENAME: pl.String,
-        COLUMN_HASH: pl.String,
-        COLUMN_DATETIME: pl.Datetime,
-        COLUMN_AUTHOR: pl.String,
-        COLUMN_BEST_NAME: pl.String,
-    }
-    return pl.DataFrame(duplicate_rows, schema=schema), pl.DataFrame(unique_rows, schema=schema)
+    return pl.DataFrame(duplicate_rows, schema=_SCHEMA), pl.DataFrame(unique_rows, schema=_SCHEMA)
 
 
-def _format_best_name(dt: datetime.datetime | None, file_hash: str, suffix: str) -> str:
+def format_best_name(dt: datetime.datetime | None, file_hash: str, suffix: str) -> str:
+    """Build ``<date>-<short hash><suffix>``."""
     if dt is not None:
         str_date = dt.strftime(DATE_FORMAT)
     else:
@@ -135,4 +122,4 @@ def get_best_name(row: dict[str, Any]) -> str:
     dt = row[COLUMN_DATETIME]
     suffix = Path(row[COLUMN_FILENAME]).suffix
     file_hash = row[COLUMN_HASH]
-    return _format_best_name(dt, file_hash, suffix)
+    return format_best_name(dt, file_hash, suffix)
