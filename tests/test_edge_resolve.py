@@ -51,7 +51,7 @@ def answer(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
 
 def test_choice_updates_every_cell_that_depends_on_it(audit: Path) -> None:
-    """Editing by hand meant changing up to four cells, and it was easy to miss one.
+    """Editing by hand meant changing several cells, and it was easy to miss one.
 
     The warnings must follow as well: this date is UTC, which the suggestion was not.
     """
@@ -60,7 +60,6 @@ def test_choice_updates_every_cell_that_depends_on_it(audit: Path) -> None:
     row, other, fine = read_csv(audit)
 
     assert row["datetime"].startswith("2018-07-05T08:00:00")
-    assert row["year_month"] == "2018-07"
     assert row["best_name"] == f"2018-07-05-0800-00-{row['hash'][:5]}.jpg"
     assert row["warnings"].split(",") == ["utc_time", "no_author", "no_gps"]
     assert row["errors"] == ""

@@ -81,14 +81,15 @@ def build_plan(
         if not _is_plain_filename(name):
             plan.problems.append(f"best_name {name!r} for {src} is not a plain filename")
             continue
-        year_month = row.get("year_month") or ""
-        if by_year_month and year_month:
-            if not _is_plain_filename(year_month):
-                plan.problems.append(f"year_month {year_month!r} for {src} is not a folder name")
+        folder = target
+        if by_year_month and row.get("datetime"):
+            try:
+                date = datetime.datetime.fromisoformat(str(row["datetime"]))
+            except ValueError:
+                plan.problems.append(f"datetime {row['datetime']!r} for {src} is not a date")
                 continue
-            dest = target / year_month / name
-        else:
-            dest = target / name
+            folder = target / date.strftime("%Y-%m")
+        dest = folder / name
 
         if not src.is_file():
             if dest.is_file():

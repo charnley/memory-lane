@@ -58,7 +58,6 @@ _SCHEMA: dict[str, Any] = {
     "path": pl.String,
     "filename": pl.String,
     "datetime": pl.Datetime,
-    "year_month": pl.String,
     "date_sources": pl.String,
     "author": pl.String,
     "hash": pl.String,
@@ -119,7 +118,6 @@ def _parse_row(path: Path) -> dict:
         "path": str(path),
         "filename": path.name,
         "datetime": dt,
-        "year_month": dt.strftime("%Y-%m") if dt is not None else "",
         "date_sources": ";".join(
             f"{key}={value.isoformat()}" for key, value in sources.items() if value is not None
         ),
@@ -208,7 +206,8 @@ def move_media(args: argparse.Namespace) -> int:
         logging.error("Could not read %s: %s", args.csv, exc)
         return 1
 
-    missing_cols = {"path", "best_name"} - set(df.columns)
+    required = {"path", "best_name"} | ({"datetime"} if args.by_year_month else set())
+    missing_cols = required - set(df.columns)
     if missing_cols:
         logging.error("CSV is missing required columns: %s", ", ".join(sorted(missing_cols)))
         return 1

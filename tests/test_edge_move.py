@@ -122,6 +122,45 @@ def test_best_name_must_be_a_plain_filename(tmp_path: Path, name: str) -> None:
     assert src.exists()
 
 
+def test_month_folder_follows_the_date(tmp_path: Path) -> None:
+    """The month had its own column, which could contradict ``datetime``.
+
+    The folder now comes from ``datetime``. Without a date there is no month, so the
+    file goes directly into the target folder.
+    """
+    dated = make_image(tmp_path / "in" / "a.jpg", original=TAKEN, color=1)
+    undated = make_image(tmp_path / "in" / "b.jpg", color=2)
+    audit = tmp_path / "audit.csv"
+    assert "year_month" not in parse(audit, dated, undated)[0]
+
+    out = tmp_path / "out"
+    assert main(["move", str(audit), str(out), "--by-year-month"]) == 0
+    assert sorted(p.parent.name for p in media_in(out)) == ["2024-01", "out"]
+
+
+def test_unreadable_date_stops_the_move(tmp_path: Path) -> None:
+    """Spreadsheets like to rewrite dates. Do not guess if 03/07 is March or July.
+
+    Only the month folder needs the date, so without that option it does not matter.
+    """
+    src = make_image(tmp_path / "in" / "a.jpg")
+    row = {"path": src, "best_name": "x.jpg", "datetime": "03/07/2016 09:56"}
+    audit = write_csv(tmp_path / "audit.csv", [row])
+    command = ["move", str(audit), str(tmp_path / "out")]
+
+    assert main([*command, "--by-year-month"]) == 1
+    assert src.exists()
+    assert main(command) == 0
+
+
+def test_month_folder_needs_the_date_column(tmp_path: Path) -> None:
+    """The column was deleted from the CSV. Say so, instead of ignoring the option."""
+    src = make_image(tmp_path / "in" / "a.jpg")
+    audit = write_csv(tmp_path / "audit.csv", [{"path": src, "best_name": "x.jpg"}])
+    assert main(["move", str(audit), str(tmp_path / "out"), "--by-year-month"]) == 1
+    assert src.exists()
+
+
 # --- Other disks -------------------------------------------------------------
 
 

@@ -34,7 +34,6 @@ _REQUIRED_COLUMNS = {
     "path",
     "hash",
     "datetime",
-    "year_month",
     "date_sources",
     "best_name",
     "warnings",
@@ -160,7 +159,6 @@ def _set_date(row: Row, source: str, date: datetime.datetime) -> None:
     other_warnings = [tag for tag in _split_tags(row["warnings"]) if tag not in _DATE_WARNINGS]
     errors = [tag for tag in _split_tags(row["errors"]) if tag not in _DATE_ERRORS]
     row["datetime"] = date.isoformat(timespec="microseconds")
-    row["year_month"] = date.strftime("%Y-%m")
     row["date_sources"] = ";".join(f"{name}={d.isoformat()}" for name, d in sources.items())
     row["best_name"] = format_best_name(date, row["hash"], suffix)
     row["warnings"] = ",".join([*(tag.value for tag in date_warnings), *other_warnings])

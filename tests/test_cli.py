@@ -71,7 +71,7 @@ def test_parse_command_writes_audit_csv(tmp_path: Path) -> None:
     assert csv_path.is_file()
     text = csv_path.read_text(encoding="utf-8")
     assert (
-        "path,filename,datetime,year_month,date_sources,author,hash,origin,best_name,gps_latitude,gps_longitude,has_takeout,warnings,errors"
+        "path,filename,datetime,date_sources,author,hash,origin,best_name,gps_latitude,gps_longitude,has_takeout,warnings,errors"
         in text
     )
     assert "takeout.png" in text
@@ -92,11 +92,10 @@ def test_move_command_renames_files_by_year_month(tmp_path: Path) -> None:
     main(["parse", str(img), "--log-level", "ERROR", "-o", str(csv_path)])
 
     best_name = _read_csv_value(csv_path, "best_name")
-    year_month = _read_csv_value(csv_path, "year_month")
     target = tmp_path / "sorted"
     main(["move", str(csv_path), str(target), "--by-year-month", "--log-level", "ERROR"])
 
-    expected = target / year_month / best_name
+    expected = target / "2022-05" / best_name
     assert expected.is_file()
     assert not img.exists()
 
