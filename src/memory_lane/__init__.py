@@ -14,9 +14,8 @@ from memory_lane.constants import (
     DATE_FORMAT,
     SUPPORTED_EXTENSIONS,
 )
-from memory_lane.file_funcs import get_datetime
+from memory_lane.file_funcs import get_author, get_datetime
 from memory_lane.formats.google_photos import looks_like_takeout_dump
-from memory_lane.image_funcs import get_device_fingerprint
 
 BUF_SIZE = 65536
 
@@ -53,7 +52,7 @@ def enumerate_files(dir: Path, recursive: bool | None = None) -> pl.DataFrame:
 
         file_hash = get_filename_hash(x)
         dt = get_datetime(x)
-        author = get_device_fingerprint(x)
+        author = get_author(x)
         rel_path = str(x.relative_to(dir))
         best_name = format_best_name(dt, file_hash, Path(rel_path).suffix)
 

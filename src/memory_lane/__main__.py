@@ -27,6 +27,7 @@ import polars as pl
 from memory_lane import format_best_name, get_filename_hash
 from memory_lane.constants import SUPPORTED_EXTENSIONS
 from memory_lane.file_funcs import (
+    get_author,
     get_date_warnings,
     get_datetime_sources,
     get_gps,
@@ -34,7 +35,6 @@ from memory_lane.file_funcs import (
     select_capture_source,
 )
 from memory_lane.formats.google_photos import find_takeout_metadata, origin
-from memory_lane.image_funcs import get_device_fingerprint
 from memory_lane.inspect import inspect_media
 from memory_lane.mover import build_plan, execute_plan, undo
 from memory_lane.tags import ErrorTag, WarningTag
@@ -86,7 +86,7 @@ def _parse_row(path: Path) -> dict:
     sources = get_datetime_sources(path)
     date_source = select_capture_source(sources, suffix)
     dt = sources[date_source] if date_source is not None else None
-    author = get_device_fingerprint(path)
+    author = get_author(path)
     lat, lon = get_gps(path)
     origin_value = origin(path.name)
 

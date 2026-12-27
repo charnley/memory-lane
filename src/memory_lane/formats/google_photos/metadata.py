@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 from typing import Optional, Tuple
 
-from memory_lane.constants import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from memory_lane.formats.google_photos.variants import original_name, split_counter
 
 GOOGLE_PHOTOS_METADATA_SUFFIX = ".supplemental-metadata.json"
@@ -52,15 +51,11 @@ def find_takeout_metadata(media_path: Path) -> Optional[Path]:
     """Return the path to a Takeout side-car JSON file for *media_path*, if it exists.
 
     Edited variants have no side-car of their own and use that of the original.
-    The same goes for the video of a Live Photo, which uses that of the picture.
     """
     names = [media_path.name]
     original = original_name(media_path.name)
     if original != media_path.name:
         names.append(original)
-    if media_path.suffix.lower() in VIDEO_EXTENSIONS:
-        for suffix in IMAGE_EXTENSIONS:
-            names += [media_path.stem + suffix.upper(), media_path.stem + suffix]
     for name in names:
         found = _find_sidecar(media_path.parent, name)
         if found is not None:

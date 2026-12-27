@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
 from memory_lane import image_funcs, video_funcs
+from memory_lane.companions import iter_companion_pictures
 from memory_lane.constants import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from memory_lane.formats.google_photos import metadata as google_photos_metadata
 from memory_lane.tags import WarningTag
@@ -94,7 +95,48 @@ def _takeout_capture_datetimes(
 
 
 def get_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.datetime]]:
-    """Return all candidate capture dates found for a file.
+    """Return all candidate capture dates found for a file and its companion.
+
+    These are the dates of :func:`_get_own_datetime_sources`, plus ``companion``: for
+    the video of a Live Photo, the local time at which the picture was taken.
+    """
+    sources = _get_own_datetime_sources(file_path)
+    sources["companion"] = None
+    picture = find_companion(file_path)
+    if picture is None:
+        return sources
+
+    picture_sources = _get_own_datetime_sources(picture)
+    source = select_capture_source(picture_sources, picture.suffix)
+    if source in ("json_photo", "json_creation"):
+        # One JSON describes both files. It is not local time, so do not claim that.
+        sources[source] = sources[source] or picture_sources[source]
+    elif source is not None:
+        sources["companion"] = picture_sources[source]
+    return sources
+
+
+def find_companion(file_path: Path) -> Optional[Path]:
+    """Return the picture that *file_path* is the Live Photo video of, if any."""
+    for picture in iter_companion_pictures(file_path):
+        try:
+            picture_date = select_capture_datetime(
+                _get_own_datetime_sources(picture), picture.suffix
+            )
+        except Exception:  # A damaged picture must not take the video down with it
+            continue
+        own = _get_own_datetime_sources(file_path)
+        own_dates = [own[key] for key in ("embedded", "json_photo", "filename")]
+        if picture_date is None or all(
+            date is None or _is_epoch_sentinel(date) or abs(date - picture_date) <= _MAX_UTC_OFFSET
+            for date in own_dates
+        ):
+            return picture
+    return None
+
+
+def _get_own_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.datetime]]:
+    """Return all candidate capture dates found for the file itself.
 
     Keys:
       - ``embedded``: EXIF/container date
@@ -180,7 +222,11 @@ def select_capture_source(
 
     If that gives a UTC time, and the filename has the same moment in local time,
     the filename is used instead.
+
+    The video of a Live Photo always follows its picture, so that they sort together.
     """
+    if sources.get("companion") is not None:
+        return "companion"
     source = _most_reliable_source(sources, suffix)
     if source is not None and _is_utc(source, suffix):
         date = sources[source]
@@ -285,4 +331,10 @@ def get_gps(file_path: Path) -> tuple[Optional[float], Optional[float]]:
     if file_path.suffix.lower() in IMAGE_EXTENSIONS:
         return image_funcs.get_exif_gps(file_path)
 
-    return None, None
+    picture = find_companion(file_path)
+    return get_gps(picture) if picture is not None else (None, None)
+
+
+def get_author(file_path: Path) -> Optional[str]:
+    """Return a hash of the camera. Videos only have one if they belong to a picture."""
+    return image_funcs.get_device_fingerprint(find_companion(file_path) or file_path)

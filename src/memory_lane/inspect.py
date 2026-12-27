@@ -83,9 +83,12 @@ def inspect_media(path: Path) -> dict[str, Any]:
         sources["embedded"] = _inspect_image_exif(path)
     elif suffix in VIDEO_EXTENSIONS:
         sources["embedded"] = _inspect_video_metadata(path)
-    if find_takeout_metadata(path) is not None:
-        sources["json_photo"] = _format_value(datetime_sources["json_photo"])
-        sources["json_creation"] = _format_value(datetime_sources["json_creation"])
+    has_takeout = find_takeout_metadata(path) is not None
+    for key in ("json_photo", "json_creation"):
+        if has_takeout or datetime_sources[key] is not None:
+            sources[key] = _format_value(datetime_sources[key])
+    if datetime_sources["companion"] is not None:
+        sources["companion"] = _format_value(datetime_sources["companion"])
     sources["filename"] = _format_value(datetime_sources["filename"])
 
     selected = select_capture_datetime(datetime_sources, suffix)

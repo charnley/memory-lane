@@ -98,8 +98,9 @@ Unsupported file types are not in the CSV, but ``parse`` logs how many there wer
 
 ### Date validation and conflicts
 
-Dates can come from four places: embedded metadata, Takeout JSON
-``photoTakenTime``, Takeout JSON ``creationTime``, or the filename itself.
+Dates can come from five places: embedded metadata, Takeout JSON
+``photoTakenTime``, Takeout JSON ``creationTime``, the filename itself, or the
+picture of a Live Photo.
 ``parse`` also writes every discovered date into a ``date_sources`` column
 (for example
 ``embedded=2012-03-23T15:51:15;json_photo=2012-03-23T15:50:44;filename=2012-03-23T16:50:44``).
@@ -114,7 +115,10 @@ the same moment in local time, as in ``VID_20141124_164718.mp4``, that is used.
 Otherwise the file is named after the UTC time, which can be some hours off, and
 close to midnight a day. These get the ``utc_time`` warning.
 
-The video of a Live Photo has no JSON of its own and uses that of the picture.
+The video of a Live Photo (``IMG_1.HEIC`` + ``IMG_1.MOV``) takes its date from the
+picture, so that they sort together. This is the ``companion`` date. It also takes the
+author, and GPS if it has none. To count as a Live Photo, the video must be in the
+same folder, at most 5 seconds long, and not have a date that contradicts the picture.
 
 When multiple sources exist, ``parse`` looks for **consensus** (two or more
 sources that agree within a day). Old dates are not thrown away, as they can be
