@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 from helpers import make_image, make_sidecar, parse
 
-from memory_lane.file_funcs import get_capture_datetime, get_datetime_sources, has_date_conflict
+from memory_lane.file_funcs import (
+    get_capture_datetime,
+    get_date_warnings,
+    get_datetime_sources,
+    has_date_conflict,
+)
 from memory_lane.inspect import inspect_media
 
 TAKEN = datetime(2020, 5, 5, 10, 0, 0)
@@ -96,15 +101,51 @@ def test_inspect_agrees_with_parse(tmp_path: Path) -> None:
     assert parse(tmp_path / "audit.csv", img)[0]["datetime"].startswith("2020-05-05T10:00:00")
 
 
-@pytest.mark.xfail(strict=True, reason="Needs a decision on which timezone names should use")
-def test_same_moment_gets_same_time_from_exif_and_takeout(tmp_path: Path) -> None:
+def test_utc_time_gets_a_warning(tmp_path: Path) -> None:
     """Two photos taken at the same moment, in Denmark in summer (UTC+2).
 
     One has EXIF, which is local time. The other only has Takeout JSON, which is
-    UTC. They get names two hours apart, so they sort wrongly, and close to
-    midnight they even land on different days.
+    UTC, so their names are two hours apart. That is not corrected, but flagged.
     """
     with_exif = make_image(tmp_path / "a.jpg", original=datetime(2023, 7, 1, 23, 30))
     json_only = make_image(tmp_path / "b.jpg")
-    make_sidecar(tmp_path / "b.jpg.supplemental-metadata.json", taken=datetime(2023, 7, 1, 21, 30))
-    assert get_capture_datetime(with_exif) == get_capture_datetime(json_only)
+    for img in (with_exif, json_only):
+        make_sidecar(
+            tmp_path / f"{img.name}.supplemental-metadata.json",
+            taken=datetime(2023, 7, 1, 21, 30),
+        )
+
+    rows = parse(tmp_path / "audit.csv", with_exif, json_only)
+    assert "utc_time" not in rows[0]["warnings"].split(",")
+    assert "utc_time" in rows[1]["warnings"].split(",")
+
+
+@pytest.mark.parametrize(
+    ("source", "suffix", "expected"),
+    [
+        ("embedded", ".mp4", ["utc_time"]),
+        ("embedded", ".JPG", []),
+        ("filename", ".mp4", []),
+        (None, ".jpg", ["no_date"]),
+    ],
+)
+def test_date_warnings_depend_on_source_and_type(
+    source: str | None, suffix: str, expected: list[str]
+) -> None:
+    """The same source means different things: videos embed UTC, photos local time."""
+    assert get_date_warnings(source, suffix) == expected
+
+
+def test_upload_date_gets_a_warning(tmp_path: Path) -> None:
+    """Only the upload time is known, so the photo is named after the wrong event.
+
+    This used to happen silently. A photo that does have its own date is not flagged.
+    """
+    only_upload = make_image(tmp_path / "a.jpg")
+    has_exif = make_image(tmp_path / "b.jpg", original=TAKEN)
+    for img in (only_upload, has_exif):
+        make_sidecar(tmp_path / f"{img.name}.supplemental-metadata.json", uploaded=LATER)
+
+    rows = parse(tmp_path / "audit.csv", only_upload, has_exif)
+    assert "upload_date" in rows[0]["warnings"].split(",")
+    assert "upload_date" not in rows[1]["warnings"].split(",")

@@ -73,31 +73,33 @@ def get_capture_datetime(file_path: Path) -> datetime.datetime | None:
     return None
 
 
-def get_device_fingerprint(file_path: Path):
+def get_device_fingerprint(file_path: Path) -> str | None:
+    """Return a hash that identifies the camera as precisely as its EXIF allows.
 
+    Uses make and model, plus the serial number or else the owner's name. Phones
+    write neither, so two phones of the same model are indistinguishable. The
+    software version is left out on purpose: it would turn one phone into a new
+    device after every update.
+    """
     if file_path.suffix.lower() not in IMAGE_EXTENSIONS:
         return None
 
     with Image.open(file_path) as img:
         exif = img.getexif()
+        details = exif.get_ifd(ExifTags.IFD.Exif)
 
-        if not exif:
-            return None
+    def read(tag: ExifTags.Base) -> str:
+        return str(details.get(tag) or exif.get(tag) or "").strip("\0 ")
 
-        device_model = exif.get(ExifTags.Base.Model)
-        # device_make = exif.get(ExifTags.Base.Make)
-        # device_software = exif.get(ExifTags.Base.Software)
+    model = read(ExifTags.Base.Model)
+    if not model:
+        return None
 
-    # fp = {
-    #     EXIF_DEVICE: device_model,
-    #     EXIF_MAKE: device_make,
-    #     EXIF_SOFTWARE: device_software,
-    # }
-
-    if device_model is not None:
-
-        sha1 = hashlib.sha1()
-        sha1.update(device_model.encode())
-        return sha1.hexdigest()
-
-    return None
+    parts = [read(ExifTags.Base.Make), model]
+    serial = read(ExifTags.Base.BodySerialNumber)
+    owner = read(ExifTags.Base.CameraOwnerName) or read(ExifTags.Base.Artist)
+    if serial.strip("0"):  # Some cameras write only zeros
+        parts += ["serial", serial]
+    elif owner:
+        parts += ["owner", owner]
+    return hashlib.sha1("\0".join(parts).encode()).hexdigest()

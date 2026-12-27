@@ -27,10 +27,11 @@ import polars as pl
 from memory_lane import format_best_name, get_filename_hash
 from memory_lane.constants import SUPPORTED_EXTENSIONS
 from memory_lane.file_funcs import (
+    get_date_warnings,
     get_datetime_sources,
     get_gps,
     has_date_conflict,
-    select_capture_datetime,
+    select_capture_source,
 )
 from memory_lane.formats.google_photos import find_takeout_metadata, origin
 from memory_lane.image_funcs import get_device_fingerprint
@@ -82,15 +83,14 @@ def _parse_row(path: Path) -> dict:
     suffix = path.suffix.lower()
     file_hash = get_filename_hash(path)
     sources = get_datetime_sources(path)
-    dt = select_capture_datetime(sources, suffix)
+    date_source = select_capture_source(sources, suffix)
+    dt = sources[date_source] if date_source is not None else None
     author = get_device_fingerprint(path)
     lat, lon = get_gps(path)
     origin_value = origin(path.name)
 
-    warnings: list[str] = []
+    warnings = get_date_warnings(date_source, suffix)
     errors: list[str] = []
-    if dt is None:
-        warnings.append("no_date")
     if author is None:
         warnings.append("no_author")
     if lat is None or lon is None:
@@ -278,7 +278,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         action="append",
         default=[],
         help="Ignore rows with these warning tags (can be given multiple times). "
-        "Useful values: google_variant, no_date, no_author, no_gps.",
+        "Useful values: google_variant, no_date, upload_date, utc_time, no_author, no_gps.",
     )
     move_parser.add_argument(
         "--log-level",

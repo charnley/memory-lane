@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from helpers import make_image, make_sidecar, media_in, parse, read_csv, write_csv
+from helpers import make_image, make_sidecar, media_in, parse, write_csv
 
 from memory_lane import mover
 from memory_lane.__main__ import main
@@ -294,22 +294,3 @@ def test_undo_survives_a_crash_while_writing_the_log(tmp_path: Path) -> None:
 
     assert main(["undo", str(log)]) == 0
     assert src.exists()
-
-
-# --- Not solved yet ----------------------------------------------------------
-
-
-@pytest.mark.xfail(strict=True, reason="Related files are not grouped yet")
-def test_live_photo_pair_keeps_a_common_name(tmp_path: Path) -> None:
-    """An iPhone Live Photo is a picture plus a video with the same name.
-
-    Each gets its own hash, so after renaming nothing shows they belong together.
-    """
-    photo = make_image(tmp_path / "IMG_1.jpg", original=TAKEN)
-    video = tmp_path / "IMG_1.mov"
-    video.write_text("not a real video")
-    make_sidecar(tmp_path / "IMG_1.mov.supplemental-metadata.json", taken=TAKEN)
-
-    parse(tmp_path / "audit.csv", photo, video)
-    names = [Path(row["best_name"]).stem for row in read_csv(tmp_path / "audit.csv")]
-    assert names[0] == names[1]

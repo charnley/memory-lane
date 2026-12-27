@@ -37,10 +37,6 @@ def _is_epoch_sentinel(dt: datetime.datetime) -> bool:
     return False
 
 
-def _is_usable_source(dt: Optional[datetime.datetime]) -> bool:
-    return dt is not None and not _is_epoch_sentinel(dt)
-
-
 def _parse_filename_datetime(file_path: Path) -> Optional[datetime.datetime]:
     """Try to extract a capture date from the filename."""
     text = file_path.stem
@@ -111,29 +107,23 @@ def _same_date(a: datetime.datetime, b: datetime.datetime) -> bool:
     return abs((a.date() - b.date()).days) <= 1
 
 
-def _group_dates(
-    sources: Mapping[str, Optional[datetime.datetime]],
-) -> list[list[datetime.datetime]]:
-    """Cluster dates that are within one day of each other."""
-    clusters: list[list[datetime.datetime]] = []
-    for value in sources.values():
-        if value is None:
-            continue
-        added = False
+def _group_dates(sources: Mapping[str, datetime.datetime]) -> list[list[str]]:
+    """Cluster the sources whose dates are within one day of each other."""
+    clusters: list[list[str]] = []
+    for name, value in sources.items():
         for cluster in clusters:
-            if all(_same_date(value, other) for other in cluster):
-                cluster.append(value)
-                added = True
+            if all(_same_date(value, sources[other]) for other in cluster):
+                cluster.append(name)
                 break
-        if not added:
-            clusters.append([value])
+        else:
+            clusters.append([name])
     return clusters
 
 
-def select_capture_datetime(
-    sources: dict[str, Optional[datetime.datetime]], suffix: str
-) -> Optional[datetime.datetime]:
-    """Pick a capture date from the available sources.
+def select_capture_source(
+    sources: Mapping[str, Optional[datetime.datetime]], suffix: str
+) -> Optional[str]:
+    """Pick which of the available sources to take the capture date from.
 
     The strategy is consensus first: if two or more independent sources agree
     within a day, use that date. This handles the common QuickTime-epoch
@@ -145,25 +135,47 @@ def select_capture_datetime(
     metadata is the one most likely to contain epoch bugs, so JSON and filename
     take precedence.
     """
-    usable = {k: v for k, v in sources.items() if _is_usable_source(v)}
-    if not usable:
-        return None
+    usable = {k: v for k, v in sources.items() if v is not None and not _is_epoch_sentinel(v)}
 
     # creationTime is when the file was uploaded to Google, not when it was taken.
     # It is a last resort, and must not help outvote the camera.
     clusters = _group_dates({k: v for k, v in usable.items() if k != "json_creation"})
-    clusters.sort(key=lambda cluster: len(cluster), reverse=True)
-    if clusters and len(clusters[0]) >= 2:
-        return clusters[0][0]
+    largest = max(clusters, key=len, default=[])
+    if len(largest) >= 2:
+        return largest[0]
 
     if suffix.lower() in IMAGE_EXTENSIONS:
         priority = ("embedded", "json_photo", "filename", "json_creation")
     else:
-        priority = ("json_photo", "filename", "json_creation", "embedded")
-    for source in priority:
-        if source in usable:
-            return usable[source]
-    return None
+        priority = ("json_photo", "filename", "embedded", "json_creation")
+    return next((source for source in priority if source in usable), None)
+
+
+def select_capture_datetime(
+    sources: Mapping[str, Optional[datetime.datetime]], suffix: str
+) -> Optional[datetime.datetime]:
+    """Return the date of the source picked by :func:`select_capture_source`."""
+    source = select_capture_source(sources, suffix)
+    return sources[source] if source is not None else None
+
+
+def get_date_warnings(source: Optional[str], suffix: str) -> list[str]:
+    """Return warning tags for what is uncertain about a date from *source*.
+
+    - ``no_date``: there is no date at all.
+    - ``upload_date``: only the upload time is known, not when it was taken.
+    - ``utc_time``: the time is UTC, so it can be hours off from the local time
+      that cameras write in EXIF, and close to midnight also a day off.
+    """
+    if source is None:
+        return ["no_date"]
+    warnings = []
+    if source == "json_creation":
+        warnings.append("upload_date")
+    is_video = suffix.lower() in VIDEO_EXTENSIONS
+    if source in ("json_photo", "json_creation") or (source == "embedded" and is_video):
+        warnings.append("utc_time")
+    return warnings
 
 
 def get_capture_datetime(file_path: Path) -> Optional[datetime.datetime]:

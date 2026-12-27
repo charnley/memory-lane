@@ -19,12 +19,14 @@ def make_image(
     original: datetime | str | None = None,
     modified: datetime | str | None = None,
     model: str | None = None,
+    extra: dict[ExifTags.Base, str] | None = None,
     gps: tuple[Any, ...] | None = None,
     color: int = 0,
 ) -> Path:
     """Write a tiny image. Give files a different *color* to make their content differ.
 
-    *original* is EXIF DateTimeOriginal and *modified* is EXIF DateTime. *gps* is
+    *original* is EXIF DateTimeOriginal and *modified* is EXIF DateTime. *extra*
+    holds other tags for the Exif sub-directory. *gps* is
     ``(lat_dms, lat_ref, lon_dms, lon_ref)``.
     """
 
@@ -40,6 +42,8 @@ def make_image(
         exif[ExifTags.Base.DateTime] = text(modified)
     if model is not None:
         exif[ExifTags.Base.Model] = model
+    for tag, value in (extra or {}).items():
+        exif.get_ifd(ExifTags.IFD.Exif)[tag] = value
     if gps is not None:
         ifd = exif.get_ifd(ExifTags.IFD.GPSInfo)
         ifd[ExifTags.GPS.GPSLatitude], ifd[ExifTags.GPS.GPSLatitudeRef] = gps[0], gps[1]

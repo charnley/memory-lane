@@ -69,7 +69,16 @@ memory-lane inspect /path/to/photo.jpg --json
 
 The audit CSV contains one row per supported file with detected dates,
 authors, GPS coordinates, a proposed ``best_name``, and a ``warnings`` column
-that flags missing metadata (``no_date``, ``no_author``, ``no_gps``).
+that flags missing or uncertain metadata:
+
+- ``no_date``, ``no_author``, ``no_gps`` – not found
+- ``upload_date`` – only the time of upload to Google is known, not when it was taken
+- ``utc_time`` – the time is UTC, so it can be some hours off from local time
+- ``google_variant`` – an edited copy or effect made by Google Photos
+
+``author`` is a hash of the camera's make and model, plus its serial number or
+owner name if it has one. Phones have neither, so two phones of the same model get
+the same ``author``.
 
 Files that cannot be read are listed with ``parse_failed`` in the ``errors``
 column. Unsupported file types are not listed, but ``parse`` logs how many there were.
@@ -87,8 +96,9 @@ taken, rather than ``DateTime``, which editing software updates. ``creationTime`
 is the upload time, so it is only used if there is nothing else, and it never
 counts as consensus or conflict.
 
-Known limitation: EXIF dates are local time and Takeout dates are UTC, so files
-without EXIF can be named some hours off.
+EXIF dates are local time, but Takeout and video dates are UTC. They are not
+converted, so files named after them can be some hours off, and close to midnight
+a day. These get the ``utc_time`` warning.
 
 When multiple sources exist, ``parse`` looks for **consensus** (two or more
 sources that agree within a day). This fixes common container-metadata epoch
@@ -146,7 +156,7 @@ Every run writes an undo log to the target folder:
 memory-lane undo /path/to/sorted/memory-lane-undo-20240120-125642-000000.jsonl
 ```
 
-Side-car JSON files are not moved.
+Side-car JSON files are not moved; they are yours to keep or remove.
 
 ``parse`` checks every file path individually for its side-car JSON, so you can
 mix Takeout files with normal files and use ``find`` exactly the way you want.
@@ -166,6 +176,7 @@ the target directory; grouping by date/location will come in a later version.
 
 ## TODO
 
+- More file types: GIF, WebP, RAW, AVI, 3GP
 - Based photo filtering (based on human choice, location and time)
 - Meta-data time-line and GPS location usage, for GPX-like map route generation
 - Latex book export for easy printing service
