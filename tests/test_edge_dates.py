@@ -2,10 +2,12 @@
 
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 import pytest
 from helpers import make_image, make_sidecar, parse
 
+from memory_lane import video_funcs
 from memory_lane.file_funcs import (
     get_capture_datetime,
     get_date_warnings,
@@ -13,6 +15,7 @@ from memory_lane.file_funcs import (
     has_date_conflict,
 )
 from memory_lane.inspect import inspect_media
+from memory_lane.tags import WarningTag
 
 TAKEN = datetime(2020, 5, 5, 10, 0, 0)
 LATER = datetime(2024, 1, 1, 12, 0, 0)
@@ -123,17 +126,17 @@ def test_utc_time_gets_a_warning(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("source", "suffix", "expected"),
     [
-        ("embedded", ".mp4", ["utc_time"]),
+        ("embedded", ".mp4", [WarningTag.UTC_TIME]),
         ("embedded", ".JPG", []),
         ("filename", ".mp4", []),
-        (None, ".jpg", ["no_date"]),
+        (None, ".jpg", [WarningTag.NO_DATE]),
     ],
 )
 def test_date_warnings_depend_on_source_and_type(
-    source: str | None, suffix: str, expected: list[str]
+    source: str | None, suffix: str, expected: list[WarningTag]
 ) -> None:
     """The same source means different things: videos embed UTC, photos local time."""
-    assert get_date_warnings(source, suffix) == expected
+    assert get_date_warnings(source, TAKEN, suffix) == expected
 
 
 def test_upload_date_gets_a_warning(tmp_path: Path) -> None:
@@ -149,3 +152,109 @@ def test_upload_date_gets_a_warning(tmp_path: Path) -> None:
     rows = parse(tmp_path / "audit.csv", only_upload, has_exif)
     assert "upload_date" in rows[0]["warnings"].split(",")
     assert "upload_date" not in rows[1]["warnings"].split(",")
+
+
+@pytest.fixture
+def make_video(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]:
+    """Create a fake video, with a side-car if *taken* is given."""
+
+    def make(name: str, *, embedded: datetime | None, taken: datetime | None = None) -> Path:
+        monkeypatch.setattr(video_funcs, "get_capture_datetime", lambda _path: embedded)
+        path = tmp_path / name
+        path.write_text("not a real video")
+        if taken is not None:
+            make_sidecar(tmp_path / f"{name}.supplemental-metadata.json", taken=taken)
+        return path
+
+    return make
+
+
+def test_video_uses_local_time_from_filename(
+    tmp_path: Path, make_video: Callable[..., Path]
+) -> None:
+    """Real case from Vietnam (UTC+7), named 09:47 while the filename says 16:47.
+
+    The other sources are UTC and confirm the filename, so it is the best one.
+    """
+    video = make_video(
+        "VID_20141124_164718.mp4",
+        embedded=datetime(2014, 11, 24, 9, 47, 20),
+        taken=datetime(2014, 11, 24, 9, 47, 18),
+    )
+    row = parse(tmp_path / "audit.csv", video)[0]
+    assert row["best_name"].startswith("2014-11-24-1647-18")
+    assert "utc_time" not in row["warnings"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("PXL_20201010_120000123.mp4", id="Pixel phones use UTC in the filename"),
+        pytest.param("2020-10-10.mp4", id="only a date"),
+        pytest.param("VID_20201011_110000.mp4", id="23 hours off is no timezone"),
+    ],
+)
+def test_filename_is_not_always_local_time(
+    tmp_path: Path, make_video: Callable[..., Path], name: str
+) -> None:
+    """These filenames do not tell the local time, so the UTC warning must stay."""
+    moment = datetime(2020, 10, 10, 12, 0, 0)
+    row = parse(tmp_path / "audit.csv", make_video(name, embedded=moment, taken=moment))[0]
+    assert row["best_name"].startswith("2020-10-10-1200-00")
+    assert "utc_time" in row["warnings"]
+
+
+def test_video_date_66_years_off_is_corrected(
+    tmp_path: Path, make_video: Callable[..., Path]
+) -> None:
+    """Real case: a video from 2012 that says 1946.
+
+    MP4 counts from 1904, but the phone wrote a time counted from 1970. This was
+    reported as a conflict for a human to solve.
+    """
+    video = make_video(
+        "VID_20120323_165044.mp4",
+        embedded=datetime(1946, 3, 23, 15, 51, 15),
+        taken=datetime(2012, 3, 23, 15, 50, 44),
+    )
+    row = parse(tmp_path / "audit.csv", video)[0]
+    assert "embedded=2012-03-23T15:51:15" in row["date_sources"]
+    assert row["errors"] == ""
+
+
+def test_old_video_date_is_not_corrected_without_proof(
+    tmp_path: Path, make_video: Callable[..., Path]
+) -> None:
+    """Nothing confirms that 1946 should be 2012, so do not guess. Warn instead."""
+    video = make_video("clip.mp4", embedded=datetime(1946, 3, 23, 15, 51, 15))
+    row = parse(tmp_path / "audit.csv", video)[0]
+    assert row["datetime"].startswith("1946")
+    assert "suspicious_date" in row["warnings"]
+
+
+def test_samsung_filename_has_a_date(tmp_path: Path, make_video: Callable[..., Path]) -> None:
+    """Real case: Samsung names files ``20160703_095609``, without ``VID_`` in front.
+
+    The video itself says October. That is a true conflict and must stay one, but
+    the filename now helps to suggest the right month.
+    """
+    video = make_video(
+        "20160703_095609.mp4",
+        embedded=datetime(2016, 10, 2, 4, 35, 18),
+        taken=datetime(2016, 7, 3, 14, 56, 38),
+    )
+    row = parse(tmp_path / "audit.csv", video)[0]
+    assert row["best_name"].startswith("2016-07-03-0956-09")
+    assert row["errors"] == "date_conflict"
+
+
+def test_photo_from_1970_is_suspicious(tmp_path: Path) -> None:
+    """Real case: the camera clock was not set, and every source agrees on 1970.
+
+    A scanned photo with another old date is fine.
+    """
+    unset = make_image(tmp_path / "a.jpg", original=datetime(1970, 2, 6, 14, 16, 34))
+    scan = make_image(tmp_path / "b.jpg", original=datetime(1965, 7, 1, 12, 0, 0))
+    rows = parse(tmp_path / "audit.csv", unset, scan)
+    assert "suspicious_date" in rows[0]["warnings"]
+    assert "suspicious_date" not in rows[1]["warnings"]

@@ -48,6 +48,20 @@ def test_sidecar_naming_variants(tmp_path: Path, media: str, sidecar: str) -> No
     assert find_takeout_metadata(img) == expected
 
 
+def test_live_photo_video_uses_the_sidecar_of_the_picture(tmp_path: Path) -> None:
+    """Real case: Google exports one JSON for ``IMG_1.HEIC`` + ``IMG_1.MP4``.
+
+    The video was named ``unknown_date``. If it has its own JSON, that still wins.
+    """
+    video = tmp_path / "IMG_1.MP4"
+    video.write_text("not a real video")
+    shared = make_sidecar(tmp_path / "IMG_1.HEIC.supplemental-metadata.json")
+    assert find_takeout_metadata(video) == shared
+
+    own = make_sidecar(tmp_path / "IMG_1.MP4.supplemental-metadata.json")
+    assert find_takeout_metadata(video) == own
+
+
 def test_numbered_photo_does_not_use_another_photos_sidecar(tmp_path: Path) -> None:
     """``foo(1).jpg`` is a different photo from ``foo.jpg``. No date beats a wrong date."""
     img = make_image(tmp_path / "foo(1).jpg")

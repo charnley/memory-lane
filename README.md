@@ -71,17 +71,30 @@ The audit CSV contains one row per supported file with detected dates,
 authors, GPS coordinates, a proposed ``best_name``, and a ``warnings`` column
 that flags missing or uncertain metadata:
 
-- ``no_date``, ``no_author``, ``no_gps`` – not found
-- ``upload_date`` – only the time of upload to Google is known, not when it was taken
-- ``utc_time`` – the time is UTC, so it can be some hours off from local time
-- ``google_variant`` – an edited copy or effect made by Google Photos
+| Warning | Meaning |
+|---|---|
+| ``no_date`` | No date found, so the file is named ``unknown_date`` |
+| ``upload_date`` | Only the upload time is known, not when it was taken |
+| ``utc_time`` | The time is UTC, so it can be hours off from local time |
+| ``suspicious_date`` | The camera clock was probably not set, like a date in 1970 |
+| ``no_author`` | No camera model found |
+| ``no_gps`` | No coordinates found |
+| ``google_variant`` | Edited copy or effect made by Google Photos |
+
+Files with something in the ``errors`` column are not moved until you clear it:
+
+| Error | Meaning |
+|---|---|
+| ``date_conflict`` | The date sources disagree by more than a day |
+| ``parse_failed`` | The file could not be read |
+
+``parse`` ends with a count of each. They are defined in ``src/memory_lane/tags.py``.
 
 ``author`` is a hash of the camera's make and model, plus its serial number or
 owner name if it has one. Phones have neither, so two phones of the same model get
 the same ``author``.
 
-Files that cannot be read are listed with ``parse_failed`` in the ``errors``
-column. Unsupported file types are not listed, but ``parse`` logs how many there were.
+Unsupported file types are not in the CSV, but ``parse`` logs how many there were.
 
 ### Date validation and conflicts
 
@@ -89,21 +102,26 @@ Dates can come from four places: embedded metadata, Takeout JSON
 ``photoTakenTime``, Takeout JSON ``creationTime``, or the filename itself.
 ``parse`` also writes every discovered date into a ``date_sources`` column
 (for example
-``embedded=1946-03-23T15:51:15;json_photo=2012-03-23T15:50:44;filename=2012-03-23T16:50:44``).
+``embedded=2012-03-23T15:51:15;json_photo=2012-03-23T15:50:44;filename=2012-03-23T16:50:44``).
 
 For photos the embedded date is EXIF ``DateTimeOriginal``, when the picture was
 taken, rather than ``DateTime``, which editing software updates. ``creationTime``
 is the upload time, so it is only used if there is nothing else, and it never
 counts as consensus or conflict.
 
-EXIF dates are local time, but Takeout and video dates are UTC. They are not
-converted, so files named after them can be some hours off, and close to midnight
-a day. These get the ``utc_time`` warning.
+EXIF dates are local time, but Takeout and video dates are UTC. If the filename has
+the same moment in local time, as in ``VID_20141124_164718.mp4``, that is used.
+Otherwise the file is named after the UTC time, which can be some hours off, and
+close to midnight a day. These get the ``utc_time`` warning.
+
+The video of a Live Photo has no JSON of its own and uses that of the picture.
 
 When multiple sources exist, ``parse`` looks for **consensus** (two or more
-sources that agree within a day). This fixes common container-metadata epoch
-bugs, like a QuickTime creation date misread as ``1946``, without throwing
-away genuine historical dates from scanned photos.
+sources that agree within a day). Old dates are not thrown away, as they can be
+genuine for scanned photos.
+
+Some phones wrote video dates that are read as exactly 66 years too early, such as
+``1946`` for 2012. These are corrected if the Takeout JSON or filename confirms it.
 
 Obvious epoch-zero sentinels (``1904-01-01`` from an unset QuickTime clock,
 ``1970-01-01`` from an unset Unix clock) are ignored, but any other old date

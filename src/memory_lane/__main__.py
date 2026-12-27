@@ -37,6 +37,7 @@ from memory_lane.formats.google_photos import find_takeout_metadata, origin
 from memory_lane.image_funcs import get_device_fingerprint
 from memory_lane.inspect import inspect_media
 from memory_lane.mover import build_plan, execute_plan, undo
+from memory_lane.tags import ErrorTag, WarningTag
 
 _LOG_FORMAT = "%(levelname)s: %(message)s"
 
@@ -89,16 +90,16 @@ def _parse_row(path: Path) -> dict:
     lat, lon = get_gps(path)
     origin_value = origin(path.name)
 
-    warnings = get_date_warnings(date_source, suffix)
-    errors: list[str] = []
+    warnings = get_date_warnings(date_source, dt, suffix)
+    errors: list[ErrorTag] = []
     if author is None:
-        warnings.append("no_author")
+        warnings.append(WarningTag.NO_AUTHOR)
     if lat is None or lon is None:
-        warnings.append("no_gps")
+        warnings.append(WarningTag.NO_GPS)
     if origin_value != "original":
-        warnings.append("google_variant")
+        warnings.append(WarningTag.GOOGLE_VARIANT)
     if has_date_conflict(sources):
-        errors.append("date_conflict")
+        errors.append(ErrorTag.DATE_CONFLICT)
 
     return {
         "path": str(path),
@@ -118,6 +119,16 @@ def _parse_row(path: Path) -> dict:
         "warnings": ",".join(warnings),
         "errors": ",".join(errors),
     }
+
+
+def _log_tag_summary(rows: list[dict]) -> None:
+    """Log how often each warning and error occurs, and what it means."""
+    logging.info("Parsed %d files", len(rows))
+    for column, tags in (("errors", ErrorTag), ("warnings", WarningTag)):
+        counts = Counter(tag for row in rows for tag in row.get(column, "").split(","))
+        for tag in tags:
+            if counts[tag.value]:
+                logging.info("%6d %-16s %s", counts[tag.value], tag, tag.description)
 
 
 def parse_media(args: argparse.Namespace) -> int:
@@ -142,7 +153,7 @@ def parse_media(args: argparse.Namespace) -> int:
                 "path": str(path),
                 "filename": path.name,
                 "best_name": path.name,
-                "errors": "parse_failed",
+                "errors": ErrorTag.PARSE_FAILED.value,
             }
         else:
             if row["warnings"]:
@@ -155,6 +166,7 @@ def parse_media(args: argparse.Namespace) -> int:
         summary = ", ".join(f"{count} {suffix}" for suffix, count in unsupported.most_common())
         logging.warning("Not in the CSV, unsupported file types: %s", summary)
 
+    _log_tag_summary(rows)
     df = pl.DataFrame(rows, schema=_SCHEMA)
     if args.output is None:
         df.write_csv(sys.stdout)
@@ -277,8 +289,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--skip-warnings",
         action="append",
         default=[],
-        help="Ignore rows with these warning tags (can be given multiple times). "
-        "Useful values: google_variant, no_date, upload_date, utc_time, no_author, no_gps.",
+        choices=[tag.value for tag in WarningTag],
+        metavar="TAG",
+        help="Do not move files with this warning (can be given multiple times). One of: "
+        + "; ".join(f"{tag} ({tag.description})" for tag in WarningTag),
     )
     move_parser.add_argument(
         "--log-level",

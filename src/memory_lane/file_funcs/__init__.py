@@ -4,11 +4,12 @@ import datetime
 import os
 import re
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Iterable, Mapping, Optional
 
 from memory_lane import image_funcs, video_funcs
 from memory_lane.constants import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from memory_lane.formats.google_photos import metadata as google_photos_metadata
+from memory_lane.tags import WarningTag
 
 # QuickTime/Unix epoch-zero values that clearly mean "camera did not set a date"
 # rather than a real historical capture date.
@@ -17,13 +18,21 @@ _EPOCH_SENTINELS = (
     datetime.datetime(1970, 1, 1, 0, 0, 0),
 )
 
+# MP4 counts from 1904, but some phones wrote a Unix time, which counts from 1970.
+_QUICKTIME_TO_UNIX = _EPOCH_SENTINELS[1] - _EPOCH_SENTINELS[0]
+
+# A filename in local time and the same moment in UTC differ by at most 14 hours,
+# plus the length of a video, as some cameras store when the recording stopped.
+_MAX_UTC_OFFSET = datetime.timedelta(hours=15)
+_MIN_UTC_OFFSET = datetime.timedelta(minutes=10)
+
 _FILENAME_DATE_PATTERNS = [
     # 2024-01-20 12.56.42.ext / 2024-01-20_12.56.42.ext
     re.compile(r"(\d{4})-(\d{2})-(\d{2})[ _](\d{2})\.(\d{2})\.(\d{2})"),
     # 2024-01-20-1256-42.ext
     re.compile(r"(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})-(\d{2})"),
-    # VID_20120323_165044.ext / IMG_20120323_165044.ext / P_20120323_165044.ext
-    re.compile(r"[A-Za-z]+_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})"),
+    # VID_20120323_165044.ext / 20160703_095609.ext / Screenshot_20200101-120000.ext
+    re.compile(r"(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})"),
     # 2015-04-02.ext
     re.compile(r"(\d{4})-(\d{2})-(\d{2})"),
 ]
@@ -94,12 +103,28 @@ def get_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.datetim
       - ``filename``: date parsed from the filename
     """
     photo_taken, creation = _takeout_capture_datetimes(file_path)
+    from_filename = _parse_filename_datetime(file_path)
+    embedded = _embedded_capture_datetime(file_path)
+    if embedded is not None and file_path.suffix.lower() in VIDEO_EXTENSIONS:
+        embedded = _fix_quicktime_epoch(embedded, (photo_taken, from_filename))
     return {
-        "embedded": _embedded_capture_datetime(file_path),
+        "embedded": embedded,
         "json_photo": photo_taken,
         "json_creation": creation,
-        "filename": _parse_filename_datetime(file_path),
+        "filename": from_filename,
     }
+
+
+def _fix_quicktime_epoch(
+    embedded: datetime.datetime, others: Iterable[Optional[datetime.datetime]]
+) -> datetime.datetime:
+    """Correct a video date that is 66 years too early, if another source confirms it."""
+    if embedded >= _EPOCH_SENTINELS[1]:
+        return embedded
+    corrected = embedded + _QUICKTIME_TO_UNIX
+    if any(other is not None and _same_date(corrected, other) for other in others):
+        return corrected
+    return embedded
 
 
 def _same_date(a: datetime.datetime, b: datetime.datetime) -> bool:
@@ -120,6 +145,24 @@ def _group_dates(sources: Mapping[str, datetime.datetime]) -> list[list[str]]:
     return clusters
 
 
+def _is_utc(source: str, suffix: str) -> bool:
+    """Return True if dates from *source* are UTC. Photos embed local time, videos UTC."""
+    if source == "embedded":
+        return suffix.lower() in VIDEO_EXTENSIONS
+    return source in ("json_photo", "json_creation")
+
+
+def _is_local_version(filename: Optional[datetime.datetime], utc: datetime.datetime) -> bool:
+    """Return True if the filename has the local time of the moment *utc*.
+
+    Midnight means that the filename only has a date. Without a difference there
+    is nothing to gain, and the filename may itself be UTC, as on Google Pixel.
+    """
+    if filename is None or filename.time() == datetime.time():
+        return False
+    return _MIN_UTC_OFFSET <= abs(filename - utc) <= _MAX_UTC_OFFSET
+
+
 def select_capture_source(
     sources: Mapping[str, Optional[datetime.datetime]], suffix: str
 ) -> Optional[str]:
@@ -134,7 +177,21 @@ def select_capture_source(
     embedded EXIF date is usually most trustworthy; for videos the container
     metadata is the one most likely to contain epoch bugs, so JSON and filename
     take precedence.
+
+    If that gives a UTC time, and the filename has the same moment in local time,
+    the filename is used instead.
     """
+    source = _most_reliable_source(sources, suffix)
+    if source is not None and _is_utc(source, suffix):
+        date = sources[source]
+        if date is not None and _is_local_version(sources.get("filename"), date):
+            return "filename"
+    return source
+
+
+def _most_reliable_source(
+    sources: Mapping[str, Optional[datetime.datetime]], suffix: str
+) -> Optional[str]:
     usable = {k: v for k, v in sources.items() if v is not None and not _is_epoch_sentinel(v)}
 
     # creationTime is when the file was uploaded to Google, not when it was taken.
@@ -159,22 +216,23 @@ def select_capture_datetime(
     return sources[source] if source is not None else None
 
 
-def get_date_warnings(source: Optional[str], suffix: str) -> list[str]:
-    """Return warning tags for what is uncertain about a date from *source*.
+def get_date_warnings(
+    source: Optional[str], date: Optional[datetime.datetime], suffix: str
+) -> list[WarningTag]:
+    """Return what is uncertain about a *date* that came from *source*."""
+    if source is None or date is None:
+        return [WarningTag.NO_DATE]
 
-    - ``no_date``: there is no date at all.
-    - ``upload_date``: only the upload time is known, not when it was taken.
-    - ``utc_time``: the time is UTC, so it can be hours off from the local time
-      that cameras write in EXIF, and close to midnight also a day off.
-    """
-    if source is None:
-        return ["no_date"]
     warnings = []
     if source == "json_creation":
-        warnings.append("upload_date")
-    is_video = suffix.lower() in VIDEO_EXTENSIONS
-    if source in ("json_photo", "json_creation") or (source == "embedded" and is_video):
-        warnings.append("utc_time")
+        warnings.append(WarningTag.UPLOAD_DATE)
+    if _is_utc(source, suffix):
+        warnings.append(WarningTag.UTC_TIME)
+    # A clock that was never set counts from the start of 1904 or 1970. Digital
+    # video did not exist before then, so an older one is a misread clock.
+    is_old_video = suffix.lower() in VIDEO_EXTENSIONS and date.year < 1970
+    if date.year in (1904, 1970) or is_old_video:
+        warnings.append(WarningTag.SUSPICIOUS_DATE)
     return warnings
 
 

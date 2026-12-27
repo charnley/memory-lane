@@ -43,7 +43,7 @@ def _read_csv_rows(csv_path: Path) -> tuple[object, list[dict[str, str]]]:
     return reader.fieldnames or [], rows
 
 
-def test_get_capture_datetime_falls_back_to_json_when_exif_bogus(tmp_path: Path) -> None:
+def test_get_capture_datetime_ignores_bogus_exif(tmp_path: Path) -> None:
     bogus_exif = datetime(1946, 3, 23, 15, 51, 15)
     good_json = datetime(2012, 3, 23, 15, 50, 44)
     img = tmp_path / "VID_20120323_165044.mp4"
@@ -53,7 +53,8 @@ def test_get_capture_datetime_falls_back_to_json_when_exif_bogus(tmp_path: Path)
     _make_takeout_meta(img, good_json, field="photoTakenTime")
 
     captured = get_capture_datetime(img)
-    assert captured == good_json
+    # JSON and filename agree against EXIF. The filename has the local time.
+    assert captured == datetime(2012, 3, 23, 16, 50, 44)
 
 
 def test_date_conflict_is_flagged_as_error(tmp_path: Path) -> None:
