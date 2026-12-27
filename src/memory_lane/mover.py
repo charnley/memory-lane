@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import shutil
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Iterable, Mapping, Optional
@@ -31,10 +32,12 @@ class MovePlan:
     # Reasons the plan as a whole is unsafe. Nothing may be moved if there are any.
     problems: list[str] = field(default_factory=list)
     already_done: int = 0
-    duplicates: int = 0
     filtered: int = 0
-    needs_review: int = 0
-    missing: int = 0
+    # (file, the file with the same content)
+    duplicates: list[tuple[Path, Path]] = field(default_factory=list)
+    # (file, its errors)
+    needs_review: list[tuple[Path, str]] = field(default_factory=list)
+    missing: list[Path] = field(default_factory=list)
 
 
 def _tags(value: object) -> set[str]:
@@ -64,7 +67,10 @@ def build_plan(
     claimed: dict[str, Path] = {}
     seen_sources: dict[Path, Path] = {}
 
-    for row in rows:
+    by_size: defaultdict[int, list[Path]] = defaultdict(list)
+
+    # Of files with the same content, prefer to move one that has a date.
+    for row in sorted(rows, key=lambda row: not row.get("datetime")):
         src = Path(str(row["path"] or ""))
         name = row["best_name"] or ""
 
@@ -74,8 +80,7 @@ def build_plan(
             continue
         errors = _tags(row.get("errors"))
         if errors and not allow_errors:
-            logging.warning("Needs review, not moving %s: %s", src, ", ".join(sorted(errors)))
-            plan.needs_review += 1
+            plan.needs_review.append((src, ", ".join(sorted(errors))))
             continue
 
         if not _is_plain_filename(name):
@@ -93,11 +98,11 @@ def build_plan(
 
         if not src.is_file():
             if dest.is_file():
-                logging.info("Already moved: %s -> %s", src, dest)
+                logging.debug("Already moved: %s -> %s", src, dest)
                 plan.already_done += 1
+                by_size[dest.stat().st_size].append(dest)
             else:
-                logging.error("Source file does not exist: %s", src)
-                plan.missing += 1
+                plan.missing.append(src)
             continue
         if src.is_symlink():
             plan.problems.append(f"{src} is a symbolic link; list the real file instead")
@@ -105,6 +110,7 @@ def build_plan(
         if src.resolve() == dest.resolve():
             logging.debug("Skipping already-correct name: %s", src)
             plan.already_done += 1
+            by_size[src.stat().st_size].append(src)
             continue
 
         real_src = src.resolve()
@@ -116,17 +122,24 @@ def build_plan(
             continue
         seen_sources[real_src] = dest
 
+        # The same content under another name, such as x.jpg and x.jpeg
+        size = src.stat().st_size
+        same = next((p for p in by_size[size] if filecmp.cmp(src, p, shallow=False)), None)
+        if same is not None:
+            plan.duplicates.append((src, same))
+            continue
+
         # Whoever has the destination: a file on disk, or an earlier row.
         owner = dest if os.path.lexists(dest) else claimed.get(_dest_key(dest))
         if owner is not None:
             if owner.is_file() and filecmp.cmp(src, owner, shallow=False):
-                logging.warning("Exact duplicate, leaving in place: %s (same as %s)", src, owner)
-                plan.duplicates += 1
+                plan.duplicates.append((src, owner))
             else:
                 plan.problems.append(f"{src} and {owner} are different but both map to {dest}")
             continue
 
         claimed[_dest_key(dest)] = src
+        by_size[size].append(src)
         plan.moves.append((src, dest))
 
     return plan

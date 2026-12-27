@@ -90,6 +90,45 @@ def test_exact_duplicates_are_left_in_place(tmp_path: Path) -> None:
     assert year.exists()
 
 
+def test_duplicate_with_another_extension(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Real case: the same photo as ``.jpg`` and ``.jpeg``. Both were moved.
+
+    The names differ, so there was no collision to notice. Running ``move`` again must
+    not move the second copy after all, and the user is told why it stayed.
+    """
+    first = make_image(tmp_path / "in" / "Photo.jpg", original=TAKEN)
+    second = tmp_path / "in" / "Img_9979.jpeg"
+    second.write_bytes(first.read_bytes())
+    audit = tmp_path / "audit.csv"
+    parse(audit, first, second)
+    command = ["move", str(audit), str(tmp_path / "out")]
+
+    for _ in range(2):
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            assert main(command) == 0
+        assert len(media_in(tmp_path / "out")) == 1
+        assert second.exists()
+        assert "1 exact duplicates" in caplog.text
+        assert f"{second} (same content as" in caplog.text
+
+
+def test_of_duplicates_the_one_with_a_date_is_moved(tmp_path: Path) -> None:
+    """The same picture without EXIF, once with a date in its name. That name is better."""
+    undated = make_image(tmp_path / "in" / "a.png")
+    dated = tmp_path / "in" / "IMG-20240824-WA0012.png"
+    dated.write_bytes(undated.read_bytes())
+    audit = tmp_path / "audit.csv"
+    parse(audit, undated, dated)
+
+    assert main(["move", str(audit), str(tmp_path / "out")]) == 0
+    (moved,) = media_in(tmp_path / "out")
+    assert moved.name.startswith("2024-08-24")
+    assert undated.exists()
+
+
 def test_file_appearing_after_the_check_is_not_overwritten(tmp_path: Path) -> None:
     """Another program creates the destination between the check and the move."""
     src = make_image(tmp_path / "a.jpg", color=1)

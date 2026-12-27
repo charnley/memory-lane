@@ -28,6 +28,10 @@ class WarningTag(_Tag):
     NO_DATE = "no_date", "no date found, so the file is named unknown_date"
     UPLOAD_DATE = "upload_date", "only the upload time is known, not when it was taken"
     UTC_TIME = "utc_time", "time is UTC, so it can be hours off from local time"
+    MAYBE_RESAVED = (
+        "maybe_resaved",
+        "from a chat or other app, so the date may be when it was saved",
+    )
     NO_AUTHOR = "no_author", "no camera model found"
     NO_GPS = "no_gps", "no coordinates found"
     GOOGLE_VARIANT = "google_variant", "edited copy or effect made by Google Photos"

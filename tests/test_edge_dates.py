@@ -9,6 +9,7 @@ from helpers import make_image, make_sidecar, parse
 
 from memory_lane import video_funcs
 from memory_lane.file_funcs import (
+    _parse_filename_datetime,
     get_capture_datetime,
     get_date_warnings,
     get_datetime_sources,
@@ -152,6 +153,52 @@ def test_upload_date_gets_a_warning(tmp_path: Path) -> None:
     rows = parse(tmp_path / "audit.csv", only_upload, has_exif)
     assert "upload_date" in rows[0]["warnings"].split(",")
     assert "upload_date" not in rows[1]["warnings"].split(",")
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Photo 24-08-2024, 16 17 35 (1).jpg", datetime(2024, 8, 24, 16, 17, 35)),
+        ("20240824-14.57 - Pxl_20240824_125705135.jpg", datetime(2024, 8, 24, 14, 57)),
+        ("WhatsApp Image 2024-08-24 at 16.17.35.jpeg", datetime(2024, 8, 24, 16, 17, 35)),
+        ("WhatsApp Image 2024-08-24 at 10.17.35 PM.jpeg", datetime(2024, 8, 24)),
+        ("IMG-20240824-WA0012.jpg", datetime(2024, 8, 24)),
+        ("Photo 08-24-2024, 16 17 35.jpg", None),
+        ("1000013391.jpg", None),
+    ],
+)
+def test_dates_in_filenames(tmp_path: Path, name: str, expected: datetime | None) -> None:
+    """Names from a shared party album and from WhatsApp.
+
+    The Pixel name has two times. The first is local, the second UTC. For an evening
+    time with PM only the date is used, instead of being 12 hours off.
+    """
+    assert _parse_filename_datetime(tmp_path / name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "model", "resaved"),
+    [
+        ("20240825-21.16 - 35Dfbe63-16D6-410A-Bb7a-4A10260c4251.jpeg", None, True),
+        ("IMG-20240824-WA0012.jpg", None, True),
+        ("35Dfbe63-16D6-410A-Bb7a-4A10260c4251.jpeg", "iPhone 13", False),
+        ("scan.jpg", None, False),
+    ],
+)
+def test_resaved_photo_gets_a_warning(
+    tmp_path: Path, name: str, model: str | None, resaved: bool
+) -> None:
+    """Real case: a photo in daylight that says 21:16, the time an app saved it.
+
+    We cannot know the real time, so use the date, warn, and do not block it. An
+    original can have such a name too, but then it still has its camera model.
+    """
+    saved = datetime(2024, 8, 25, 21, 16, 9)
+    img = make_image(tmp_path / name, original=saved, model=model)
+    (row,) = parse(tmp_path / "audit.csv", img)
+    assert ("maybe_resaved" in row["warnings"].split(",")) == resaved
+    assert row["best_name"].startswith("2024-08-25-2116-09")
+    assert row["errors"] == ""
 
 
 @pytest.fixture

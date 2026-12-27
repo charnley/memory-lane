@@ -27,16 +27,41 @@ _QUICKTIME_TO_UNIX = _EPOCH_SENTINELS[1] - _EPOCH_SENTINELS[0]
 _MAX_UTC_OFFSET = datetime.timedelta(hours=15)
 _MIN_UTC_OFFSET = datetime.timedelta(minutes=10)
 
+_YMD = r"(?<!\d)(?P<year>(?:19|20)\d{2})(?P<month>\d{2})(?P<day>\d{2})"
+_Y_M_D = r"(?<!\d)(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})"
 _FILENAME_DATE_PATTERNS = [
-    # 2024-01-20 12.56.42.ext / 2024-01-20_12.56.42.ext
-    re.compile(r"(\d{4})-(\d{2})-(\d{2})[ _](\d{2})\.(\d{2})\.(\d{2})"),
-    # 2024-01-20-1256-42.ext
-    re.compile(r"(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})-(\d{2})"),
-    # VID_20120323_165044.ext / 20160703_095609.ext / Screenshot_20200101-120000.ext
-    re.compile(r"(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})"),
-    # 2015-04-02.ext
-    re.compile(r"(\d{4})-(\d{2})-(\d{2})"),
+    re.compile(pattern)
+    for pattern in (
+        # 2024-01-20 12.56.42.ext / 2024-01-20_12.56.42.ext
+        # WhatsApp Image 2024-01-20 at 12.56.42.ext, but not with AM/PM
+        _Y_M_D + r"(?:[ _]| at )(?P<hour>\d{2})\.(?P<minute>\d{2})\.(?P<second>\d{2})(?! ?[AP]M)",
+        # 2024-01-20-1256-42.ext
+        _Y_M_D + r"-(?P<hour>\d{2})(?P<minute>\d{2})-(?P<second>\d{2})",
+        # Photo 20-01-2024, 12 56 42.ext
+        r"(?<!\d)(?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{4}), "
+        r"(?P<hour>\d{2}) (?P<minute>\d{2}) (?P<second>\d{2})",
+        # 20240120-12.56 - original name.ext. Before the next, as that name may be in UTC.
+        _YMD + r"-(?P<hour>\d{2})\.(?P<minute>\d{2}) - ",
+        # VID_20120323_165044.ext / 20160703_095609.ext / Screenshot_20200101-120000.ext
+        _YMD + r"[_-](?P<hour>\d{2})(?P<minute>\d{2})(?P<second>\d{2})",
+        # IMG-20240120-WA0012.ext, from WhatsApp
+        _YMD + r"-WA\d+",
+        # 2015-04-02.ext
+        _Y_M_D,
+    )
 ]
+
+# Names given by chat apps, or a random ID as used when an app saves a picture.
+_RESAVED_NAME = re.compile(
+    r"-WA\d{4}|^WhatsApp |^signal-|^received_\d"
+    r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    re.IGNORECASE,
+)
+
+
+def looks_resaved(filename: str) -> bool:
+    """Return True for names of files that were probably received or saved by an app."""
+    return _RESAVED_NAME.search(filename) is not None
 
 
 def is_epoch_sentinel(dt: datetime.datetime) -> bool:
@@ -54,19 +79,13 @@ def _parse_filename_datetime(file_path: Path) -> Optional[datetime.datetime]:
         match = pattern.search(text)
         if not match:
             continue
-        groups = match.groups()
         try:
-            if len(groups) == 6:
-                return datetime.datetime(
-                    int(groups[0]),
-                    int(groups[1]),
-                    int(groups[2]),
-                    int(groups[3]),
-                    int(groups[4]),
-                    int(groups[5]),
-                )
-            if len(groups) == 3:
-                return datetime.datetime(int(groups[0]), int(groups[1]), int(groups[2]))
+            found = {name: int(value) for name, value in match.groupdict().items()}
+            date = datetime.date(found["year"], found["month"], found["day"])
+            time = datetime.time(
+                found.get("hour", 0), found.get("minute", 0), found.get("second", 0)
+            )
+            return datetime.datetime.combine(date, time)
         except ValueError:
             continue
     return None
@@ -126,7 +145,7 @@ def find_companion(file_path: Path) -> Optional[Path]:
         except Exception:  # A damaged picture must not take the video down with it
             continue
         own = _get_own_datetime_sources(file_path)
-        own_dates = [own[key] for key in ("embedded", "json_photo", "filename")]
+        own_dates = [own[key] for key in ("embedded_local", "embedded", "json_photo", "filename")]
         if picture_date is None or all(
             date is None or is_epoch_sentinel(date) or abs(date - picture_date) <= _MAX_UTC_OFFSET
             for date in own_dates
@@ -139,6 +158,8 @@ def _get_own_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.da
     """Return all candidate capture dates found for the file itself.
 
     Keys:
+      - ``embedded_local``: local time that iPhones store in a video. The container date
+        of such a video is left out, as it changes to the time of export.
       - ``embedded``: EXIF/container date
       - ``json_photo``: Takeout JSON ``photoTakenTime``
       - ``json_creation``: Takeout JSON ``creationTime``
@@ -146,10 +167,13 @@ def _get_own_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.da
     """
     photo_taken, creation = _takeout_capture_datetimes(file_path)
     from_filename = _parse_filename_datetime(file_path)
-    embedded = _embedded_capture_datetime(file_path)
-    if embedded is not None and file_path.suffix.lower() in VIDEO_EXTENSIONS:
+    is_video = file_path.suffix.lower() in VIDEO_EXTENSIONS
+    embedded_local = video_funcs.get_local_capture_datetime(file_path) if is_video else None
+    embedded = _embedded_capture_datetime(file_path) if embedded_local is None else None
+    if embedded is not None and is_video:
         embedded = _fix_quicktime_epoch(embedded, (photo_taken, from_filename))
     return {
+        "embedded_local": embedded_local,
         "embedded": embedded,
         "json_photo": photo_taken,
         "json_creation": creation,
@@ -280,9 +304,9 @@ def _most_reliable_source(
         return largest[0]
 
     if suffix.lower() in IMAGE_EXTENSIONS:
-        priority = ("embedded", "json_photo", "filename", "json_creation")
+        priority: tuple[str, ...] = ("embedded", "json_photo", "filename", "json_creation")
     else:
-        priority = ("json_photo", "filename", "embedded", "json_creation")
+        priority = ("embedded_local", "json_photo", "filename", "embedded", "json_creation")
     return next((source for source in priority if source in usable), None)
 
 

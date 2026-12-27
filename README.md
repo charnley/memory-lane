@@ -77,6 +77,7 @@ that flags missing or uncertain metadata:
 | ``no_date`` | No date found, so the file is named ``unknown_date`` |
 | ``upload_date`` | Only the upload time is known, not when it was taken |
 | ``utc_time`` | The time is UTC, so it can be hours off from local time |
+| ``maybe_resaved`` | From a chat or other app, so the date may be when it was saved |
 | ``no_author`` | No camera model found |
 | ``no_gps`` | No coordinates found |
 | ``google_variant`` | Edited copy or effect made by Google Photos |
@@ -99,7 +100,7 @@ Unsupported file types are not in the CSV, but ``parse`` logs how many there wer
 
 ### Date validation and conflicts
 
-Dates can come from five places: embedded metadata, Takeout JSON
+Dates can come from: embedded metadata, Takeout JSON
 ``photoTakenTime``, Takeout JSON ``creationTime``, the filename itself, or the
 picture of a Live Photo.
 ``parse`` also writes every discovered date into a ``date_sources`` column
@@ -115,6 +116,16 @@ EXIF dates are local time, but Takeout and video dates are UTC. If the filename 
 the same moment in local time, as in ``VID_20141124_164718.mp4``, that is used.
 Otherwise the file is named after the UTC time, which can be some hours off, and
 close to midnight a day. These get the ``utc_time`` warning.
+
+iPhones also store the local time in a video. That is the ``embedded_local`` date. It
+replaces the normal date of the video, which becomes the time of export when the
+video is shared.
+
+Files from chat apps such as WhatsApp have often lost their date, or have the time at
+which they were saved. There is no way to know, so the best date available is used,
+with the ``maybe_resaved`` warning. Correct them with ``resolve --file`` if you know better.
+
+Dates like ``24-08-2024`` in filenames are read with the day first.
 
 The video of a Live Photo (``IMG_1.HEIC`` + ``IMG_1.MOV``) takes its date from the
 picture, so that they sort together. This is the ``companion`` date. It also takes the
@@ -196,7 +207,8 @@ memory-lane move audit.csv /path/to/sorted --skip-warnings google_variant
 - The whole CSV is checked first. If two different photos would get the same
   name, or a file is already there, nothing is moved. ``--dry-run`` does the same check.
 - Existing files are never overwritten.
-- Exact duplicates are left where they are.
+- Exact duplicates are left where they are, also if they have another name or extension.
+- It ends with a list of the files that were not moved, and why.
 - Moving to another disk copies the file and verifies it before removing the source.
 - The exit code is 1 if anything failed.
 

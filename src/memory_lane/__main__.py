@@ -35,11 +35,12 @@ from memory_lane.file_funcs import (
     get_gps,
     has_date_conflict,
     has_suspicious_date,
+    looks_resaved,
     select_capture_source,
 )
 from memory_lane.formats.google_photos import find_takeout_metadata, origin
 from memory_lane.inspect import inspect_media
-from memory_lane.mover import build_plan, execute_plan, undo
+from memory_lane.mover import MovePlan, build_plan, execute_plan, undo
 from memory_lane.resolver import (
     SOURCES,
     Audit,
@@ -104,6 +105,9 @@ def _parse_row(path: Path) -> dict:
     warnings = get_date_warnings(date_source, dt, suffix)
     errors: list[ErrorTag] = []
     if author is None:
+        # With a camera model it is an original, whatever the name.
+        if date_source != "embedded_local" and looks_resaved(path.name):
+            warnings.append(WarningTag.MAYBE_RESAVED)
         warnings.append(WarningTag.NO_AUTHOR)
     if lat is None or lon is None:
         warnings.append(WarningTag.NO_GPS)
@@ -194,6 +198,27 @@ def parse_media(args: argparse.Namespace) -> int:
     return 0
 
 
+def _log_not_moved(plan: MovePlan, csv_path: Path) -> None:
+    """Explain which files stay where they are, and why."""
+    if plan.duplicates:
+        logging.info("Not moved, %d exact duplicates:", len(plan.duplicates))
+        for src, same in plan.duplicates:
+            logging.info("  %s (same content as %s)", src, same)
+    if plan.needs_review:
+        logging.info("Not moved, %d need a decision:", len(plan.needs_review))
+        for src, errors in plan.needs_review:
+            logging.info("  %s (%s)", src, errors)
+        logging.info(
+            "  Settle uncertain dates with: memory-lane resolve %s", shlex.quote(str(csv_path))
+        )
+    if plan.filtered:
+        logging.info("Not moved, %d skipped by --skip-warnings", plan.filtered)
+    if plan.missing:
+        logging.error("Not moved, %d no longer exist:", len(plan.missing))
+        for src in plan.missing:
+            logging.error("  %s", src)
+
+
 def move_media(args: argparse.Namespace) -> int:
     """Rename media files according to an audit CSV produced by ``parse``."""
     if not args.csv.is_file():
@@ -219,20 +244,7 @@ def move_media(args: argparse.Namespace) -> int:
         skip_warnings=args.skip_warnings,
         allow_errors=args.allow_errors,
     )
-    logging.info(
-        "Plan: %d to move, %d already done, %d exact duplicates left in place, "
-        "%d need review, %d filtered, %d missing",
-        len(plan.moves),
-        plan.already_done,
-        plan.duplicates,
-        plan.needs_review,
-        plan.filtered,
-        plan.missing,
-    )
-    if plan.needs_review:
-        logging.info(
-            "Settle uncertain dates with: memory-lane resolve %s", shlex.quote(str(args.csv))
-        )
+    logging.info("Plan: %d to move, %d already done", len(plan.moves), plan.already_done)
     if plan.problems:
         for problem in plan.problems:
             logging.error("%s", problem)
@@ -242,9 +254,11 @@ def move_media(args: argparse.Namespace) -> int:
     if args.dry_run:
         for src, dest in plan.moves:
             logging.info("Would move %s -> %s", src, dest)
+        _log_not_moved(plan, args.csv)
         return 1 if plan.missing else 0
 
     moved, failed, log_path = execute_plan(plan, args.target)
+    _log_not_moved(plan, args.csv)
     logging.info("Moved %d files, %d failed", moved, failed)
     if log_path is not None:
         logging.info("Undo with: memory-lane undo %s", shlex.quote(str(log_path)))

@@ -26,7 +26,7 @@ from memory_lane.tags import ErrorTag, WarningTag
 
 Row = dict[str, str]
 
-SOURCES = ("embedded", "json_photo", "json_creation", "filename", "companion")
+SOURCES = ("embedded_local", "embedded", "json_photo", "json_creation", "filename", "companion")
 # A date typed by the user. It is kept in date_sources, to show that it was a choice.
 MANUAL = "manual"
 

@@ -9,7 +9,7 @@ from hachoir.parser import createParser  # type: ignore
 from PIL import ExifTags, Image
 
 # Importing image_funcs registers the HEIC opener so Image.open works for .heic.
-from memory_lane import image_funcs
+from memory_lane import image_funcs, video_funcs
 from memory_lane.constants import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS
 from memory_lane.file_funcs import (
     get_datetime_sources,
@@ -50,10 +50,13 @@ def _inspect_video_metadata(path: Path) -> dict[str, Any]:
     except Exception as exc:
         return {"error": f"could not read video metadata: {exc}"}
 
-    if not metadata:
-        return {}
-
     result: dict[str, Any] = {}
+    apple_date = video_funcs.get_apple_creation_date(path)
+    if apple_date is not None:
+        result["Apple creation date"] = apple_date
+    if not metadata:
+        return result
+
     data = metadata.exportDictionary()
     # exportDictionary returns {'Metadata': {...}} or similar.
     for _group_name, items in data.items():
