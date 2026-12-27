@@ -3,7 +3,8 @@
 Typical workflow:
 
     find /path/to/dump -type f | memory-lane parse -o audit.csv 2>log.txt
-    # inspect audit.csv, edit best_name / add metadata if needed
+    # choose a date for files where the sources disagree
+    memory-lane resolve audit.csv
     memory-lane move audit.csv /path/to/sorted --dry-run
     memory-lane move audit.csv /path/to/sorted
     # or organize by year-month
@@ -15,6 +16,7 @@ Typical workflow:
 """
 
 import argparse
+import csv
 import logging
 import shlex
 import sys
@@ -32,11 +34,21 @@ from memory_lane.file_funcs import (
     get_datetime_sources,
     get_gps,
     has_date_conflict,
+    has_suspicious_date,
     select_capture_source,
 )
 from memory_lane.formats.google_photos import find_takeout_metadata, origin
 from memory_lane.inspect import inspect_media
 from memory_lane.mover import build_plan, execute_plan, undo
+from memory_lane.resolver import (
+    SOURCES,
+    Audit,
+    ResolveError,
+    parse_date,
+    resolve_interactively,
+    use_date,
+    use_source,
+)
 from memory_lane.tags import ErrorTag, WarningTag
 
 _LOG_FORMAT = "%(levelname)s: %(message)s"
@@ -100,6 +112,8 @@ def _parse_row(path: Path) -> dict:
         warnings.append(WarningTag.GOOGLE_VARIANT)
     if has_date_conflict(sources):
         errors.append(ErrorTag.DATE_CONFLICT)
+    if has_suspicious_date(sources, suffix):
+        errors.append(ErrorTag.SUSPICIOUS_DATE)
 
     return {
         "path": str(path),
@@ -133,6 +147,13 @@ def _log_tag_summary(rows: list[dict]) -> None:
 
 def parse_media(args: argparse.Namespace) -> int:
     """Read file paths, extract metadata, and write an audit CSV."""
+    if args.output is not None and args.output.exists() and not args.force:
+        logging.error(
+            "%s already exists and may hold your decisions. Use --force to replace it.",
+            args.output,
+        )
+        return 1
+
     rows: list[dict] = []
     unsupported: Counter[str] = Counter()
 
@@ -209,6 +230,10 @@ def move_media(args: argparse.Namespace) -> int:
         plan.filtered,
         plan.missing,
     )
+    if plan.needs_review:
+        logging.info(
+            "Settle uncertain dates with: memory-lane resolve %s", shlex.quote(str(args.csv))
+        )
     if plan.problems:
         for problem in plan.problems:
             logging.error("%s", problem)
@@ -225,6 +250,55 @@ def move_media(args: argparse.Namespace) -> int:
     if log_path is not None:
         logging.info("Undo with: memory-lane undo %s", shlex.quote(str(log_path)))
     return 1 if failed or plan.missing else 0
+
+
+def resolve_media(args: argparse.Namespace) -> int:
+    """Settle date conflicts in an audit CSV. No photo is touched."""
+    if not args.csv.is_file():
+        logging.error("CSV file not found: %s", args.csv)
+        return 1
+    failed = 0
+    try:
+        audit = Audit(args.csv)
+        if args.file is not None:
+            date = parse_date(args.date) if args.date is not None else None
+            rows = audit.find(args.file)
+            for row in rows:
+                if date is not None:
+                    use_date(row, date)
+                else:
+                    use_source(row, args.use)
+            audit.save()
+            settled = 1
+            logging.info("%s -> %s", rows[0]["path"], rows[0]["best_name"])
+        elif args.all:
+            settled = 0
+            for row in audit.conflicts():
+                try:
+                    use_source(row, args.use, allow_suspicious=False)
+                    settled += 1
+                    logging.info("%s -> %s", row["path"], row["best_name"])
+                except ResolveError as exc:
+                    logging.error("%s", exc)
+                    failed += 1
+            if settled:
+                audit.save()
+        else:
+            settled = resolve_interactively(audit)
+    except (ResolveError, OSError, UnicodeDecodeError, csv.Error) as exc:
+        logging.error("%s", exc)
+        return 1
+    logging.info("Settled %d files, %d left", settled, len(audit.conflicts()))
+    return 1 if failed else 0
+
+
+def _check_resolve_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.file is not None and args.use is None and args.date is None:
+        parser.error("--file needs --use or --date")
+    if args.all and args.use is None:
+        parser.error("--all needs --use")
+    if args.file is None and not args.all and (args.use or args.date):
+        parser.error("--use and --date need --file or --all")
 
 
 def undo_media(args: argparse.Namespace) -> int:
@@ -261,12 +335,43 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="Output CSV file (default: stdout)",
     )
     parse_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace the output file if it exists, including decisions made with 'resolve'",
+    )
+    parse_parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
         help="Logging verbosity",
     )
     parse_parser.set_defaults(func=parse_media)
+
+    resolve_parser = subparsers.add_parser(
+        "resolve",
+        help="Choose a date where it is uncertain",
+        description="Settle conflicting and suspicious dates in an audit CSV. Asks about each, unless "
+        "--file or --all is given. Only the CSV is changed.",
+    )
+    resolve_parser.add_argument("csv", type=Path, help="CSV file produced by 'parse'")
+    which = resolve_parser.add_mutually_exclusive_group()
+    which.add_argument(
+        "--file",
+        metavar="PATH",
+        help="Set the date of this file, also if it has no conflict. "
+        "The filename is enough if it is unique.",
+    )
+    which.add_argument("--all", action="store_true", help="Settle all of them with --use")
+    how = resolve_parser.add_mutually_exclusive_group()
+    how.add_argument("--use", choices=SOURCES, help="Use the date from this source")
+    how.add_argument("--date", help="Use this date, like 1987-06-15 or '1987-06-15 14:30:00'")
+    resolve_parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Logging verbosity",
+    )
+    resolve_parser.set_defaults(func=resolve_media)
 
     move_parser = subparsers.add_parser("move", help="Rename media files from an audit CSV")
     move_parser.add_argument("csv", type=Path, help="CSV file produced by 'parse'")
@@ -304,7 +409,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--allow-errors",
         action="store_true",
         help="Also move rows with something in the 'errors' column, such as date_conflict. "
-        "By default they stay put until you clear that cell in the CSV.",
+        "By default they stay put until you settle them with 'resolve'.",
     )
     move_parser.set_defaults(func=move_media)
 
@@ -336,6 +441,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     inspect_parser.set_defaults(func=inspect_media_cmd)
 
     args = parser.parse_args(argv)
+    if args.command == "resolve":
+        _check_resolve_args(resolve_parser, args)
     _setup_logging(args.log_level)
     return args.func(args)
 
@@ -361,6 +468,7 @@ def _print_inspect(result: dict) -> None:
         print("date_conflict: yes")
     else:
         print("date_conflict: no")
+    print(f"suspicious_date: {'yes' if result.get('suspicious_date') else 'no'}")
 
 
 def inspect_media_cmd(args: argparse.Namespace) -> int:

@@ -229,7 +229,7 @@ def test_old_video_date_is_not_corrected_without_proof(
     video = make_video("clip.mp4", embedded=datetime(1946, 3, 23, 15, 51, 15))
     row = parse(tmp_path / "audit.csv", video)[0]
     assert row["datetime"].startswith("1946")
-    assert "suspicious_date" in row["warnings"]
+    assert row["errors"] == "suspicious_date"
 
 
 def test_samsung_filename_has_a_date(tmp_path: Path, make_video: Callable[..., Path]) -> None:
@@ -256,5 +256,27 @@ def test_photo_from_1970_is_suspicious(tmp_path: Path) -> None:
     unset = make_image(tmp_path / "a.jpg", original=datetime(1970, 2, 6, 14, 16, 34))
     scan = make_image(tmp_path / "b.jpg", original=datetime(1965, 7, 1, 12, 0, 0))
     rows = parse(tmp_path / "audit.csv", unset, scan)
-    assert "suspicious_date" in rows[0]["warnings"]
-    assert "suspicious_date" not in rows[1]["warnings"]
+    assert rows[0]["errors"] == "suspicious_date"
+    assert rows[1]["errors"] == ""
+
+
+def test_upload_date_is_suggested_instead_of_1970(tmp_path: Path) -> None:
+    """Real case: a Nexus 5, from 2013, says 1970. The photo was uploaded in 2014.
+
+    It used to be moved to ``1970-02``. The upload date is much closer, but still a
+    guess, so a human has to confirm it. A second sign of 2014 makes it a conflict.
+    """
+    uploaded = datetime(2014, 7, 1, 16, 41, 50)
+    unset = datetime(1970, 2, 6, 14, 16, 34)
+    img = make_image(tmp_path / "IMG_19700206_141633.jpg", original=unset)
+    make_sidecar(
+        tmp_path / f"{img.name}.supplemental-metadata.json", taken=unset, uploaded=uploaded
+    )
+    other = make_image(tmp_path / "IMG_20140701_120000.jpg", original=unset)
+
+    first, second = parse(tmp_path / "audit.csv", img, other)
+    assert first["best_name"].startswith("2014-07-01-1641-50")
+    assert "upload_date" in first["warnings"]
+    assert first["errors"] == "suspicious_date"
+    assert second["best_name"].startswith("2014-07-01-1200-00")
+    assert second["errors"] == "date_conflict"

@@ -28,7 +28,6 @@ class WarningTag(_Tag):
     NO_DATE = "no_date", "no date found, so the file is named unknown_date"
     UPLOAD_DATE = "upload_date", "only the upload time is known, not when it was taken"
     UTC_TIME = "utc_time", "time is UTC, so it can be hours off from local time"
-    SUSPICIOUS_DATE = "suspicious_date", "the camera clock was probably not set"
     NO_AUTHOR = "no_author", "no camera model found"
     NO_GPS = "no_gps", "no coordinates found"
     GOOGLE_VARIANT = "google_variant", "edited copy or effect made by Google Photos"
@@ -38,4 +37,5 @@ class ErrorTag(_Tag):
     """A human has to look at it. The file is not moved until the tag is cleared."""
 
     DATE_CONFLICT = "date_conflict", "date sources disagree by more than a day"
+    SUSPICIOUS_DATE = "suspicious_date", "the camera clock was probably not set"
     PARSE_FAILED = "parse_failed", "the file could not be read"

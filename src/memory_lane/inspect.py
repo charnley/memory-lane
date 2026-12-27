@@ -11,7 +11,12 @@ from PIL import ExifTags, Image
 # Importing image_funcs registers the HEIC opener so Image.open works for .heic.
 from memory_lane import image_funcs
 from memory_lane.constants import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS
-from memory_lane.file_funcs import get_datetime_sources, has_date_conflict, select_capture_datetime
+from memory_lane.file_funcs import (
+    get_datetime_sources,
+    has_date_conflict,
+    has_suspicious_date,
+    select_capture_datetime,
+)
 from memory_lane.formats.google_photos import find_takeout_metadata
 
 
@@ -99,5 +104,6 @@ def inspect_media(path: Path) -> dict[str, Any]:
         "sources": sources,
         "selected": _format_value(selected),
         "date_conflict": has_date_conflict(datetime_sources),
+        "suspicious_date": has_suspicious_date(datetime_sources, suffix),
         "mtime": datetime.datetime.fromtimestamp(path.stat().st_mtime).isoformat(),
     }

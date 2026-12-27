@@ -14,6 +14,7 @@ After installation these commands are available globally:
 
 ```bash
 memory-lane parse    # write an audit CSV
+memory-lane resolve  # choose a date where it is uncertain
 memory-lane move     # rename files according to the CSV
 memory-lane undo     # put moved files back
 memory-lane inspect  # show where the date of one file comes from
@@ -76,16 +77,16 @@ that flags missing or uncertain metadata:
 | ``no_date`` | No date found, so the file is named ``unknown_date`` |
 | ``upload_date`` | Only the upload time is known, not when it was taken |
 | ``utc_time`` | The time is UTC, so it can be hours off from local time |
-| ``suspicious_date`` | The camera clock was probably not set, like a date in 1970 |
 | ``no_author`` | No camera model found |
 | ``no_gps`` | No coordinates found |
 | ``google_variant`` | Edited copy or effect made by Google Photos |
 
-Files with something in the ``errors`` column are not moved until you clear it:
+Files with something in the ``errors`` column are not moved:
 
 | Error | Meaning |
 |---|---|
 | ``date_conflict`` | The date sources disagree by more than a day |
+| ``suspicious_date`` | The camera clock was probably not set, like a date in 1970 |
 | ``parse_failed`` | The file could not be read |
 
 ``parse`` ends with a count of each. They are defined in ``src/memory_lane/tags.py``.
@@ -133,9 +134,36 @@ is kept. If two or more sources disagree by more than one day, a
 ``date_conflict`` **error** is added (separate ``errors`` column) so a human
 can pick the right date before running ``move``.
 
-``move`` leaves rows with an error where they are. To accept one, correct
-``best_name`` (and ``year_month``, for ``--by-year-month``) if needed and clear its
-``errors`` cell. Use ``--allow-errors`` to accept all of them as they are.
+### Settling conflicts
+
+The workflow is ``parse`` → ``resolve`` → ``move``. ``resolve`` asks about every
+conflicting or suspicious date and saves each answer in the CSV, so you can stop and continue later:
+
+```bash
+memory-lane resolve audit.csv
+```
+
+You can also settle them without questions:
+
+```bash
+# One file. This also works to correct a date that has no conflict.
+memory-lane resolve audit.csv --file 20160703_095609.mp4 --use filename
+memory-lane resolve audit.csv --file scan_004.jpg --date 1987-06-15
+
+# All in the same way. Suspicious dates are never chosen like this.
+memory-lane resolve audit.csv --all --use json_photo
+```
+
+For a ``suspicious_date`` the upload time is suggested. It is not when the photo was
+taken, but with automatic upload it is usually close, and always later.
+
+``resolve`` only changes the CSV, never a photo. A date you type is recorded as ``manual`` in
+``date_sources``. As the CSV now holds your decisions, ``parse`` does not replace an
+existing file unless you add ``--force``.
+
+``move`` leaves files with an error where they are, so you can also settle them
+afterwards and run the same ``move`` again. Use ``--allow-errors`` to accept all
+suggested names as they are.
 
 ### Google Photos variants
 

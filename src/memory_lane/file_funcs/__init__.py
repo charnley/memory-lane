@@ -39,7 +39,7 @@ _FILENAME_DATE_PATTERNS = [
 ]
 
 
-def _is_epoch_sentinel(dt: datetime.datetime) -> bool:
+def is_epoch_sentinel(dt: datetime.datetime) -> bool:
     """Return True if *dt* is a known "timestamp not set" epoch value."""
     for sentinel in _EPOCH_SENTINELS:
         if dt == sentinel:
@@ -128,7 +128,7 @@ def find_companion(file_path: Path) -> Optional[Path]:
         own = _get_own_datetime_sources(file_path)
         own_dates = [own[key] for key in ("embedded", "json_photo", "filename")]
         if picture_date is None or all(
-            date is None or _is_epoch_sentinel(date) or abs(date - picture_date) <= _MAX_UTC_OFFSET
+            date is None or is_epoch_sentinel(date) or abs(date - picture_date) <= _MAX_UTC_OFFSET
             for date in own_dates
         ):
             return picture
@@ -187,7 +187,30 @@ def _group_dates(sources: Mapping[str, datetime.datetime]) -> list[list[str]]:
     return clusters
 
 
-def _is_utc(source: str, suffix: str) -> bool:
+def _is_suspicious(date: datetime.datetime, suffix: str) -> bool:
+    """Return True if a date probably comes from a clock that was not set.
+
+    Such a clock counts from the start of 1904 or 1970. Digital video did not exist
+    before then, so an older one is a misread clock.
+    """
+    is_old_video = suffix.lower() in VIDEO_EXTENSIONS and date.year < 1970
+    return date.year in (1904, 1970) or is_old_video
+
+
+def has_suspicious_date(sources: Mapping[str, Optional[datetime.datetime]], suffix: str) -> bool:
+    """Return True if every date for when the file was made is from an unset clock.
+
+    If only some are, the others disagree with them, and it is a conflict instead.
+    """
+    dates = [
+        date
+        for name, date in sources.items()
+        if name != "json_creation" and date is not None and not is_epoch_sentinel(date)
+    ]
+    return bool(dates) and all(_is_suspicious(date, suffix) for date in dates)
+
+
+def is_utc(source: str, suffix: str) -> bool:
     """Return True if dates from *source* are UTC. Photos embed local time, videos UTC."""
     if source == "embedded":
         return suffix.lower() in VIDEO_EXTENSIONS
@@ -224,11 +247,20 @@ def select_capture_source(
     the filename is used instead.
 
     The video of a Live Photo always follows its picture, so that they sort together.
+
+    Dates from a clock that was not set are only used if there is nothing else. Even
+    the upload time is better: it is at least after the picture was taken.
     """
+    trusted = {
+        name: date
+        for name, date in sources.items()
+        if date is not None and not is_epoch_sentinel(date) and not _is_suspicious(date, suffix)
+    }
+    sources = trusted or sources
     if sources.get("companion") is not None:
         return "companion"
     source = _most_reliable_source(sources, suffix)
-    if source is not None and _is_utc(source, suffix):
+    if source is not None and is_utc(source, suffix):
         date = sources[source]
         if date is not None and _is_local_version(sources.get("filename"), date):
             return "filename"
@@ -238,7 +270,7 @@ def select_capture_source(
 def _most_reliable_source(
     sources: Mapping[str, Optional[datetime.datetime]], suffix: str
 ) -> Optional[str]:
-    usable = {k: v for k, v in sources.items() if v is not None and not _is_epoch_sentinel(v)}
+    usable = {k: v for k, v in sources.items() if v is not None and not is_epoch_sentinel(v)}
 
     # creationTime is when the file was uploaded to Google, not when it was taken.
     # It is a last resort, and must not help outvote the camera.
@@ -272,13 +304,8 @@ def get_date_warnings(
     warnings = []
     if source == "json_creation":
         warnings.append(WarningTag.UPLOAD_DATE)
-    if _is_utc(source, suffix):
+    if is_utc(source, suffix):
         warnings.append(WarningTag.UTC_TIME)
-    # A clock that was never set counts from the start of 1904 or 1970. Digital
-    # video did not exist before then, so an older one is a misread clock.
-    is_old_video = suffix.lower() in VIDEO_EXTENSIONS and date.year < 1970
-    if date.year in (1904, 1970) or is_old_video:
-        warnings.append(WarningTag.SUSPICIOUS_DATE)
     return warnings
 
 
@@ -302,7 +329,7 @@ def has_date_conflict(sources: Mapping[str, Optional[datetime.datetime]]) -> boo
     dates = [
         value
         for key, value in sources.items()
-        if value is not None and key != "json_creation" and not _is_epoch_sentinel(value)
+        if value is not None and key != "json_creation" and not is_epoch_sentinel(value)
     ]
     for i in range(len(dates)):
         for j in range(i + 1, len(dates)):
