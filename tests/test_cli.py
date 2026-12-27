@@ -71,7 +71,7 @@ def test_parse_command_writes_audit_csv(tmp_path: Path) -> None:
     assert csv_path.is_file()
     text = csv_path.read_text(encoding="utf-8")
     assert (
-        "path,filename,datetime,year_month,author,hash,origin,best_name,gps_latitude,gps_longitude,has_takeout,warnings"
+        "path,filename,datetime,year_month,date_sources,author,hash,origin,best_name,gps_latitude,gps_longitude,has_takeout,warnings,errors"
         in text
     )
     assert "takeout.png" in text

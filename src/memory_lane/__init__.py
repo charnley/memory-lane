@@ -5,7 +5,6 @@ from typing import Any
 
 import polars as pl
 
-from memory_lane import takeout
 from memory_lane.constants import (
     COLUMN_AUTHOR,
     COLUMN_BEST_NAME,
@@ -16,6 +15,7 @@ from memory_lane.constants import (
     SUPPORTED_EXTENSIONS,
 )
 from memory_lane.file_funcs import get_datetime
+from memory_lane.formats.google_photos import looks_like_takeout_dump
 from memory_lane.image_funcs import get_device_fingerprint
 
 BUF_SIZE = 65536
@@ -29,7 +29,7 @@ def enumerate_files(dir: Path, recursive: bool | None = None) -> pl.DataFrame:
     dump (``Takeout/Google Photos`` or side-car JSON files in subfolders).
     """
     if recursive is None:
-        recursive = takeout.looks_like_takeout_dump(dir)
+        recursive = looks_like_takeout_dump(dir)
 
     if recursive:
         iterator = dir.rglob("*")

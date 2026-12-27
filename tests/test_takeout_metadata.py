@@ -9,7 +9,7 @@ from PIL import ExifTags, Image
 
 from memory_lane import enumerate_files
 from memory_lane.constants import COLUMN_BEST_NAME, COLUMN_DATETIME, COLUMN_FILENAME
-from memory_lane.takeout import (
+from memory_lane.formats.google_photos import (
     find_takeout_metadata,
     get_takeout_capture_datetime,
     parse_takeout_datetime,
@@ -46,7 +46,7 @@ def _create_image(path: Path, *, exif_datetime: datetime | None = None) -> None:
 def test_find_takeout_metadata(tmp_path: Path) -> None:
     media = tmp_path / "my_photo.jpg"
     media.write_text("")
-    meta = tmp_path / f"my_photo.jpg.supplemental-metadata.json"
+    meta = tmp_path / "my_photo.jpg.supplemental-metadata.json"
     meta.write_text("{}")
 
     assert find_takeout_metadata(media) == meta

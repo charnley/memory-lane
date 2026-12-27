@@ -14,17 +14,24 @@ Typical workflow:
 
 import argparse
 import logging
-import re
 import sys
 from pathlib import Path
 from typing import Iterable, Optional
 
 import polars as pl
 
-from memory_lane import get_filename_hash, takeout
+from memory_lane import get_filename_hash
 from memory_lane.constants import DATE_FORMAT, SUPPORTED_EXTENSIONS
-from memory_lane.file_funcs import get_capture_datetime, get_gps, rename_file
+from memory_lane.file_funcs import (
+    get_capture_datetime,
+    get_datetime_sources,
+    get_gps,
+    has_date_conflict,
+    rename_file,
+)
+from memory_lane.formats.google_photos import find_takeout_metadata, origin
 from memory_lane.image_funcs import get_device_fingerprint
+from memory_lane.inspect import inspect_media
 
 _LOG_FORMAT = "%(levelname)s: %(message)s"
 
@@ -33,6 +40,7 @@ _COLUMNS = [
     "filename",
     "datetime",
     "year_month",
+    "date_sources",
     "author",
     "hash",
     "origin",
@@ -41,34 +49,8 @@ _COLUMNS = [
     "gps_longitude",
     "has_takeout",
     "warnings",
+    "errors",
 ]
-
-_VARIANT_SUFFIX_RE = re.compile(r"(?i)-(?:edited|effects|motion|animation)$")
-
-
-def _origin(filename: str) -> str:
-    """Return whether a file looks like an original or a Google Photos variant.
-
-    Takeout frequently exports both the original file and a modified copy
-    (``foo-edited.jpg``, ``foo-EFFECTS.jpg``, ``foo-MOTION.gif``, ...). The
-    ``origin`` column makes it easy to spot those rows in the audit CSV.
-    """
-    stem = Path(filename).stem
-    while True:
-        new_stem = _VARIANT_SUFFIX_RE.sub("", stem)
-        if new_stem == stem:
-            return "original"
-        lowered = stem.lower()
-        if "-edited" in lowered:
-            return "edited"
-        if "-effects" in lowered:
-            return "effects"
-        if "-motion" in lowered:
-            return "motion"
-        if "-animation" in lowered:
-            return "animation"
-        stem = new_stem
-    return "unknown"
 
 
 def _setup_logging(level_name: str) -> None:
@@ -102,29 +84,39 @@ def parse_media(args: argparse.Namespace) -> int:
 
         try:
             file_hash = get_filename_hash(path)
+            sources = get_datetime_sources(path)
             dt = get_capture_datetime(path)
             author = get_device_fingerprint(path)
             lat, lon = get_gps(path)
-            meta_path = takeout.find_takeout_metadata(path)
+            meta_path = find_takeout_metadata(path)
             has_takeout = meta_path is not None
 
             warnings: list[str] = []
+            errors: list[str] = []
             if dt is None:
                 warnings.append("no_date")
             if author is None:
                 warnings.append("no_author")
             if lat is None or lon is None:
                 warnings.append("no_gps")
+            if has_date_conflict(sources):
+                errors.append("date_conflict")
 
             if warnings:
-                logging.warning("%s missing: %s", path, ", ".join(warnings))
+                logging.warning("%s warnings: %s", path, ", ".join(warnings))
+            if errors:
+                logging.error("%s errors: %s", path, ", ".join(errors))
 
             date_label = dt.strftime(DATE_FORMAT) if dt is not None else "unknown_date"
             best_name = f"{date_label}-{file_hash[:5]}{suffix}"
             year_month = dt.strftime("%Y-%m") if dt is not None else ""
-            origin = _origin(path.name)
-            if origin != "original":
+            origin_value = origin(path.name)
+            if origin_value != "original":
                 warnings.append("google_variant")
+
+            date_sources = ";".join(
+                f"{key}={value.isoformat()}" for key, value in sources.items() if value is not None
+            )
 
             rows.append(
                 {
@@ -132,14 +124,16 @@ def parse_media(args: argparse.Namespace) -> int:
                     "filename": path.name,
                     "datetime": dt,
                     "year_month": year_month,
+                    "date_sources": date_sources,
                     "author": author,
                     "hash": file_hash,
-                    "origin": origin,
+                    "origin": origin_value,
                     "best_name": best_name,
                     "gps_latitude": lat,
                     "gps_longitude": lon,
                     "has_takeout": has_takeout,
                     "warnings": ",".join(warnings),
+                    "errors": ",".join(errors),
                 }
             )
         except Exception as exc:
@@ -274,9 +268,67 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     move_parser.set_defaults(func=move_media)
 
+    inspect_parser = subparsers.add_parser(
+        "inspect", help="Show every date source found in a single file"
+    )
+    inspect_parser.add_argument("path", type=Path, help="Media file to inspect")
+    inspect_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON instead of human-readable text",
+    )
+    inspect_parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Logging verbosity",
+    )
+    inspect_parser.set_defaults(func=inspect_media_cmd)
+
     args = parser.parse_args(argv)
     _setup_logging(args.log_level)
     return args.func(args)
+
+
+def _print_inspect(result: dict) -> None:
+    print(f"File: {result['path']}")
+    print(f"Type: {result['suffix']}")
+    if result.get("mtime"):
+        print(f"Modification time: {result['mtime']}")
+
+    for source_name, source_value in result.get("sources", {}).items():
+        print(f"\n{source_name}:")
+        if source_value is None:
+            print("  (none)")
+        elif isinstance(source_value, dict):
+            for key, value in source_value.items():
+                print(f"  {key}: {value}")
+        else:
+            print(f"  {source_value}")
+
+    print(f"\nselected (used by parse): {result.get('selected')}")
+    if result.get("date_conflict"):
+        print("date_conflict: yes")
+    else:
+        print("date_conflict: no")
+
+
+def inspect_media_cmd(args: argparse.Namespace) -> int:
+    """Inspect a single media file and print every date source."""
+    path = args.path
+    result = inspect_media(path)
+    if "error" in result:
+        logging.error(result["error"])
+        return 1
+
+    if args.json:
+        import json
+
+        print(json.dumps(result, indent=2, default=str))
+        return 0
+
+    _print_inspect(result)
+    return 0
 
 
 if __name__ == "__main__":
