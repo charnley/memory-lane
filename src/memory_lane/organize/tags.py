@@ -47,6 +47,7 @@ class ErrorTag(_Tag):
     DATE_CONFLICT = "date_conflict", "date sources disagree by more than a day"
     SUSPICIOUS_DATE = "suspicious_date", "the camera clock was probably not set"
     PARSE_FAILED = "parse_failed", "the file could not be read"
+    NAME_CONFLICT = "name_conflict", "different files map to the same best_name"
 
 
 def get_date_warnings(

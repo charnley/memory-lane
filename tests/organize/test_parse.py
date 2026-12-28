@@ -9,7 +9,7 @@ from helpers import make_image, make_sidecar, parse
 
 from memory_lane.cli import main
 from memory_lane.core.images import get_device_fingerprint, get_exif_gps
-from memory_lane.organize.audit import enumerate_files
+from memory_lane.organize.audit import enumerate_files, flag_name_conflicts
 
 TAKEN = datetime(2020, 5, 5, 10, 0, 0)
 
@@ -88,3 +88,88 @@ def test_embedded_gps_is_read(tmp_path: Path) -> None:
     gps = ((33.0, 30.0, 0.0), "S", (70.0, 45.0, 0.0), "W")
     img = make_image(tmp_path / "a.jpg", gps=gps)
     assert get_exif_gps(img) == pytest.approx((-33.5, -70.75))
+
+
+def test_parse_flags_best_name_conflict_between_different_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two different files that collide on the 5-char short hash must be flagged in the CSV."""
+    first = make_image(tmp_path / "a.jpg", original=TAKEN, color=1)
+    second = make_image(tmp_path / "b.jpg", original=TAKEN, color=2)
+    other = make_image(tmp_path / "c.jpg", original=TAKEN, color=3)
+
+    # Same first 5 hex chars, different full SHA-1 hashes.
+    fake_hashes = {
+        first: "abcde" + "1" * 35,
+        second: "abcde" + "2" * 35,
+        other: "99999" + "3" * 35,
+    }
+    monkeypatch.setattr("memory_lane.organize.audit.get_filename_hash", lambda p: fake_hashes[p])
+
+    audit = tmp_path / "audit.csv"
+    with caplog.at_level(logging.ERROR):
+        rows = parse(audit, first, second, other)
+
+    by_path = {row["path"]: row for row in rows}
+    assert "name_conflict" in by_path[str(first)]["errors"].split(",")
+    assert "name_conflict" in by_path[str(second)]["errors"].split(",")
+    assert by_path[str(other)]["errors"] == ""
+    assert "best_name conflict" in caplog.text
+
+    # ``move`` leaves conflicting files untouched while still moving clean files.
+    out = tmp_path / "out"
+    assert main(["organize", "move", str(audit), str(out), "--log-level", "ERROR"]) == 0
+    assert first.exists()
+    assert second.exists()
+    assert not other.exists()
+    assert (out / by_path[str(other)]["best_name"]).is_file()
+
+
+def test_parse_does_not_flag_exact_duplicates_as_name_conflict(tmp_path: Path) -> None:
+    """Exact duplicates share both hash and best_name, so they are not a conflict."""
+    first = make_image(tmp_path / "dir1" / "photo.jpg", original=TAKEN, color=1)
+    second = tmp_path / "dir2" / "copy.jpg"
+    second.parent.mkdir()
+    second.write_bytes(first.read_bytes())
+
+    rows = parse(tmp_path / "audit.csv", first, second)
+    assert rows[0]["best_name"] == rows[1]["best_name"]
+    assert rows[0]["errors"] == ""
+    assert rows[1]["errors"] == ""
+
+
+def test_parse_flags_two_unreadable_files_with_same_name(tmp_path: Path) -> None:
+    """Two corrupt files with the same name have no hash and collide on best_name."""
+    a = tmp_path / "dir1" / "broken.jpg"
+    b = tmp_path / "dir2" / "broken.jpg"
+    a.parent.mkdir()
+    b.parent.mkdir()
+    a.write_bytes(b"corrupt a")
+    b.write_bytes(b"corrupt b")
+
+    rows = parse(tmp_path / "audit.csv", a, b)
+    for row in rows:
+        errors = row["errors"].split(",")
+        assert "parse_failed" in errors
+        assert "name_conflict" in errors
+
+
+def test_flag_name_conflicts_is_case_insensitive() -> None:
+    rows = [
+        {
+            "path": "/a/Photo.jpg",
+            "best_name": "nodate_Photo-12345.jpg",
+            "hash": "1" * 40,
+            "errors": "",
+        },
+        {
+            "path": "/b/photo.jpg",
+            "best_name": "nodate_photo-12345.jpg",
+            "hash": "2" * 40,
+            "errors": "",
+        },
+    ]
+    conflicts = flag_name_conflicts(rows)
+    assert len(conflicts) == 1
+    assert rows[0]["errors"] == "name_conflict"
+    assert rows[1]["errors"] == "name_conflict"

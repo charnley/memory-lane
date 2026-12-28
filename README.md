@@ -20,6 +20,18 @@ memory-lane organize undo     # put moved files back
 memory-lane organize inspect  # show where the date of one file comes from
 ```
 
+### Shell autocompletion
+
+Generate tab-completion for commands, subcommands, flags, and option choices:
+
+```bash
+# Zsh (add to ~/.zshrc)
+eval "$(memory-lane completion zsh)"
+
+# Bash (add to ~/.bashrc)
+eval "$(memory-lane completion bash)"
+```
+
 ## Project Structure
 
 The codebase separates shared media primitives from self-contained feature packages:
@@ -27,6 +39,7 @@ The codebase separates shared media primitives from self-contained feature packa
 ```text
 src/memory_lane/
 ├── cli.py          # Root CLI mounting each feature's subcommand group
+├── completion.py   # Bash and zsh completion generator introspecting the CLI parser
 ├── constants.py    # Shared extensions, formats, and column names
 ├── core/           # Shared media/metadata primitives (EXIF, video, GPS, hashing, naming, formats)
 └── organize/       # Feature package: audit CSV, date resolution, safe moving, undo, inspection
@@ -52,8 +65,8 @@ uv run pytest
 
 Memory Lane CLI currently supports the following popular file formats:
 
-- **Images:** JPG, JPEG, PNG, HEIC
-- **Videos:** MOV, MP4
+- **Images:** JPG, JPEG, PNG, HEIC, BMP
+- **Videos:** MOV, MP4, WMV
 
 Support for additional formats may be added in the future. But probably not.
 
@@ -103,6 +116,7 @@ Files with something in the ``errors`` column are not moved:
 | ``date_conflict`` | The date sources disagree by more than a day |
 | ``suspicious_date`` | The camera clock was probably not set, like a date in 1970 |
 | ``parse_failed`` | The file could not be read |
+| ``name_conflict`` | Different files map to the same ``best_name`` |
 
 ``parse`` ends with a count of each. They are defined in ``src/memory_lane/organize/tags.py``.
 

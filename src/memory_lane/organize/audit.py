@@ -1,5 +1,6 @@
 """Audit CSV generation, media enumeration, and duplicate splitting."""
 
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,41 @@ def parse_row(path: Path, *, month_first: bool = False) -> dict[str, Any]:
         "warnings": ",".join(warnings),
         "errors": ",".join(errors),
     }
+
+
+def flag_name_conflicts(rows: list[dict[str, Any]]) -> list[tuple[str, list[str]]]:
+    """Flag rows where different files map to the same ``best_name``.
+
+    Comparison is case-insensitive, matching macOS, Windows, and exFAT disks.
+    Exact duplicates (same non-empty content hash) are not conflicts.
+    Returns a list of ``(best_name, [paths...])`` for each conflict found.
+    """
+    groups: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        name = str(row.get("best_name") or "")
+        if name:
+            groups[name.casefold()].append(row)
+
+    conflicts: list[tuple[str, list[str]]] = []
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        hashes = {row.get("hash") for row in group}
+        paths = list(dict.fromkeys(str(row.get("path") or "") for row in group))
+        # Same non-empty content hash means exact duplicates, not a naming collision.
+        if len(hashes) == 1 and next(iter(hashes)):
+            continue
+        if len(paths) < 2:
+            continue
+
+        for row in group:
+            existing = [t for t in str(row.get("errors") or "").split(",") if t]
+            if ErrorTag.NAME_CONFLICT.value not in existing:
+                existing.append(ErrorTag.NAME_CONFLICT.value)
+                row["errors"] = ",".join(existing)
+        conflicts.append((str(group[0]["best_name"]), paths))
+
+    return conflicts
 
 
 def enumerate_files(dir: Path, recursive: bool | None = None) -> pl.DataFrame:

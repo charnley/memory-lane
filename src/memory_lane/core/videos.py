@@ -11,6 +11,7 @@ from hachoir.parser import createParser  # type: ignore
 DATE_PROPERTY = "creation_date"
 
 _APPLE_DATE_KEY = b"com.apple.quicktime.creationdate"
+_QUICKTIME_EXTENSIONS = (".mov", ".mp4")
 _MAX_MOOV_SIZE = 256 * 1024 * 1024
 
 
@@ -63,6 +64,8 @@ def _read_moov(file_path: Path) -> bytes:
 
 def get_apple_creation_date(file_path: Path) -> str | None:
     """Return the raw date that iPhones store, like ``2024-08-24T15:58:33+0200``."""
+    if file_path.suffix.lower() not in _QUICKTIME_EXTENSIONS:
+        return None
     moov = dict(_iter_atoms(_read_moov(file_path)))
     meta = dict(_iter_atoms(moov.get(b"meta", b"")))
     if b"keys" not in meta:  # In MP4, unlike MOV, four bytes come first
@@ -104,11 +107,11 @@ def get_capture_datetime(file_path: Path):
 
     time = metadata.get(DATE_PROPERTY)
 
-    if time is None:
+    if not isinstance(time, datetime.datetime):
         return None
 
     # Some containers carry a timezone. The rest of the code compares naive UTC times.
-    if isinstance(time, datetime.datetime) and time.tzinfo is not None:
+    if time.tzinfo is not None:
         time = time.astimezone(datetime.timezone.utc).replace(tzinfo=None)
 
     return time

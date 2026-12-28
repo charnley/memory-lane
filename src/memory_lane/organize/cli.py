@@ -15,7 +15,7 @@ import polars as pl
 from memory_lane.constants import SUPPORTED_EXTENSIONS
 from memory_lane.core.metadata import has_month_first
 from memory_lane.core.naming import safe_stem
-from memory_lane.organize.audit import AUDIT_SCHEMA, parse_row
+from memory_lane.organize.audit import AUDIT_SCHEMA, flag_name_conflicts, parse_row
 from memory_lane.organize.inspect import inspect_media
 from memory_lane.organize.mover import MovePlan, build_plan, execute_plan, undo
 from memory_lane.organize.resolver import (
@@ -102,6 +102,9 @@ def parse_media(args: argparse.Namespace) -> int:
             "%d filenames have a date with the month first. If they all do, use --month-first",
             american,
         )
+
+    for best_name, paths in flag_name_conflicts(rows):
+        logging.error("best_name conflict for %s: %s", best_name, ", ".join(paths))
 
     _log_tag_summary(rows)
 

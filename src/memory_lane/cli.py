@@ -18,6 +18,7 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from typing import Optional
 
+from memory_lane.completion import register_subcommands as register_completion
 from memory_lane.organize.cli import register_subcommands as register_organize
 
 _LOG_FORMAT = "%(levelname)s: %(message)s"
@@ -58,6 +59,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="group", metavar="COMMAND", required=True)
     register_organize(subparsers, add_common_args=add_logging_argument)
+    register_completion(
+        subparsers, build_root_parser=build_parser, add_common_args=add_logging_argument
+    )
     return parser
 
 
