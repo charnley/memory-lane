@@ -58,9 +58,8 @@ def media_test_folder(tmp_path: Path) -> tuple[Path, list[str], list[str]]:
     )
 
     # Create a duplicate of the first image
-    img1_data = open(os.path.join(tmp_path, "image_with_artist.jpg"), "rb").read()
-    with open(os.path.join(tmp_path, "image_duplicate.jpg"), "wb") as f:
-        f.write(img1_data)
+    img1_data = (tmp_path / "image_with_artist.jpg").read_bytes()
+    (tmp_path / "image_duplicate.jpg").write_bytes(img1_data)
 
     # Create dummy video and ignored files
     for filename in ["video1.mov"] + ignored_files:

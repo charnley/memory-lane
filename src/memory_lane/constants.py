@@ -1,5 +1,5 @@
-IMAGE_EXTENSIONS: list[str] = [".jpg", ".jpeg", ".png", ".heic"]
-VIDEO_EXTENSIONS: list[str] = [".mov", ".mp4"]
+IMAGE_EXTENSIONS: list[str] = [".jpg", ".jpeg", ".png", ".heic", ".bmp"]
+VIDEO_EXTENSIONS: list[str] = [".mov", ".mp4", ".wmv"]
 SUPPORTED_EXTENSIONS: list[str] = IMAGE_EXTENSIONS + VIDEO_EXTENSIONS
 
 COLUMN_FILENAME = "filename"

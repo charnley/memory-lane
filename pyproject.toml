@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "A CLI tool to organize and relive shared photo collections."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [
     { name = "Jimmy C. Kromann" },
 ]
@@ -17,7 +17,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: End Users/Desktop",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -26,7 +25,6 @@ classifiers = [
 ]
 dependencies = [
     "hachoir",
-    "matplotlib",
     "polars",
     "pillow",
     "pillow-heif",
@@ -53,8 +51,7 @@ dev = [
 ]
 
 [project.scripts]
-memory-lane = "memory_lane.__main__:main"
-memory-lane-image = "memory_lane.image_funcs.__main__:main"
+memory-lane = "memory_lane.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/charnley/memory-lane"
