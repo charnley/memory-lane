@@ -10,15 +10,29 @@ Install `memory-lane` as a standalone tool with [uv](https://docs.astral.sh/uv/)
 uv tool install .
 ```
 
-After installation these commands are available globally:
+After installation, commands are grouped by feature under `memory-lane`:
 
 ```bash
-memory-lane parse    # write an audit CSV
-memory-lane resolve  # choose a date where it is uncertain
-memory-lane move     # rename files according to the CSV
-memory-lane undo     # put moved files back
-memory-lane inspect  # show where the date of one file comes from
+memory-lane organize parse    # write an audit CSV
+memory-lane organize resolve  # choose a date where it is uncertain
+memory-lane organize move     # rename files according to the CSV
+memory-lane organize undo     # put moved files back
+memory-lane organize inspect  # show where the date of one file comes from
 ```
+
+## Project Structure
+
+The codebase separates shared media primitives from self-contained feature packages:
+
+```text
+src/memory_lane/
+├── cli.py          # Root CLI mounting each feature's subcommand group
+├── constants.py    # Shared extensions, formats, and column names
+├── core/           # Shared media/metadata primitives (EXIF, video, GPS, hashing, naming, formats)
+└── organize/       # Feature package: audit CSV, date resolution, safe moving, undo, inspection
+```
+
+New capabilities (such as map generation, image resizing, or book export) can be added as isolated peer packages alongside `organize/`, reusing `core/` and registering their own subcommand group in `cli.py`.
 
 ### Development setup
 
@@ -57,15 +71,15 @@ The tool is designed to be Unix-friendly. Feed it a list of files from ``find``
 and it emits an audit CSV:
 
 ```bash
-find /path/to/dump -type f | memory-lane parse -o audit.csv 2>audit.log
+find /path/to/dump -type f | memory-lane organize parse -o audit.csv 2>audit.log
 ```
 
 If you see a weird date (like a ``1946`` video) and want to know where it came
 from, inspect a single file:
 
 ```bash
-memory-lane inspect /path/to/VID_20120323_165044.mp4
-memory-lane inspect /path/to/photo.jpg --json
+memory-lane organize inspect /path/to/VID_20120323_165044.mp4
+memory-lane organize inspect /path/to/photo.jpg --json
 ```
 
 The audit CSV contains one row per supported file with detected dates,
@@ -90,7 +104,7 @@ Files with something in the ``errors`` column are not moved:
 | ``suspicious_date`` | The camera clock was probably not set, like a date in 1970 |
 | ``parse_failed`` | The file could not be read |
 
-``parse`` ends with a count of each. They are defined in ``src/memory_lane/tags.py``.
+``parse`` ends with a count of each. They are defined in ``src/memory_lane/organize/tags.py``.
 
 ``author`` is a hash of the camera's make and model, plus its serial number or
 owner name if it has one. Phones have neither, so two phones of the same model get
@@ -157,18 +171,18 @@ The workflow is ``parse`` → ``resolve`` → ``move``. ``resolve`` asks about e
 conflicting or suspicious date and saves each answer in the CSV, so you can stop and continue later:
 
 ```bash
-memory-lane resolve audit.csv
+memory-lane organize resolve audit.csv
 ```
 
 You can also settle them without questions:
 
 ```bash
 # One file. This also works to correct a date that has no conflict.
-memory-lane resolve audit.csv --file 20160703_095609.mp4 --use filename
-memory-lane resolve audit.csv --file scan_004.jpg --date 1987-06-15
+memory-lane organize resolve audit.csv --file 20160703_095609.mp4 --use filename
+memory-lane organize resolve audit.csv --file scan_004.jpg --date 1987-06-15
 
 # All in the same way. Suspicious dates are never chosen like this.
-memory-lane resolve audit.csv --all --use json_photo
+memory-lane organize resolve audit.csv --all --use json_photo
 ```
 
 For a ``suspicious_date`` the upload time is suggested. It is not when the photo was
@@ -198,14 +212,14 @@ You can review or edit the CSV before renaming:
 
 ```bash
 # Flat output directory
-memory-lane move audit.csv /path/to/sorted --dry-run
-memory-lane move audit.csv /path/to/sorted
+memory-lane organize move audit.csv /path/to/sorted --dry-run
+memory-lane organize move audit.csv /path/to/sorted
 
 # Or organize into year-month subfolders (e.g. sorted/2024-01/...)
-memory-lane move audit.csv /path/to/sorted --by-year-month
+memory-lane organize move audit.csv /path/to/sorted --by-year-month
 
 # Skip Google Photos variants entirely during the move
-memory-lane move audit.csv /path/to/sorted --skip-warnings google_variant
+memory-lane organize move audit.csv /path/to/sorted --skip-warnings google_variant
 ```
 
 ### Safety
@@ -221,7 +235,7 @@ memory-lane move audit.csv /path/to/sorted --skip-warnings google_variant
 Every run writes an undo log to the target folder:
 
 ```bash
-memory-lane undo /path/to/sorted/memory-lane-undo-20240120-125642-000000.jsonl
+memory-lane organize undo /path/to/sorted/memory-lane-undo-20240120-125642-000000.jsonl
 ```
 
 Side-car JSON files are not moved; they are yours to keep or remove.

@@ -1,4 +1,4 @@
-"""Tests for the Unix-friendly ``memory-lane parse`` / ``memory-lane move`` CLI."""
+"""Tests for the ``memory-lane organize`` CLI."""
 
 import csv
 import json
@@ -8,7 +8,7 @@ from typing import Any
 
 from PIL import ExifTags, Image
 
-from memory_lane.__main__ import main
+from memory_lane.cli import main
 
 
 def _read_csv_rows(csv_path: Path) -> tuple[object, list[Any]]:
@@ -66,7 +66,9 @@ def test_parse_command_writes_audit_csv(tmp_path: Path) -> None:
     _create_image(img_exif, exif_datetime=exif_dt)
 
     csv_path = tmp_path / "audit.csv"
-    main(["parse", str(img), str(img_exif), "--log-level", "ERROR", "-o", str(csv_path)])
+    main(
+        ["organize", "parse", str(img), str(img_exif), "--log-level", "ERROR", "-o", str(csv_path)]
+    )
 
     assert csv_path.is_file()
     text = csv_path.read_text(encoding="utf-8")
@@ -89,11 +91,13 @@ def test_move_command_renames_files_by_year_month(tmp_path: Path) -> None:
     _make_takeout_meta(img, taken)
 
     csv_path = tmp_path / "audit.csv"
-    main(["parse", str(img), "--log-level", "ERROR", "-o", str(csv_path)])
+    main(["organize", "parse", str(img), "--log-level", "ERROR", "-o", str(csv_path)])
 
     best_name = _read_csv_value(csv_path, "best_name")
     target = tmp_path / "sorted"
-    main(["move", str(csv_path), str(target), "--by-year-month", "--log-level", "ERROR"])
+    main(
+        ["organize", "move", str(csv_path), str(target), "--by-year-month", "--log-level", "ERROR"]
+    )
 
     expected = target / "2022-05" / best_name
     assert expected.is_file()
@@ -108,7 +112,18 @@ def test_parse_command_detects_edited_variants(tmp_path: Path) -> None:
     _create_image(edited)
 
     csv_path = tmp_path / "audit.csv"
-    main(["parse", str(original), str(edited), "--log-level", "ERROR", "-o", str(csv_path)])
+    main(
+        [
+            "organize",
+            "parse",
+            str(original),
+            str(edited),
+            "--log-level",
+            "ERROR",
+            "-o",
+            str(csv_path),
+        ]
+    )
 
     original_origin = _read_csv_value(csv_path, "origin", row_index=0)
     edited_origin = _read_csv_value(csv_path, "origin", row_index=1)
@@ -128,11 +143,23 @@ def test_move_command_can_skip_google_variants(tmp_path: Path) -> None:
     _create_image(edited)
 
     csv_path = tmp_path / "audit.csv"
-    main(["parse", str(original), str(edited), "--log-level", "ERROR", "-o", str(csv_path)])
+    main(
+        [
+            "organize",
+            "parse",
+            str(original),
+            str(edited),
+            "--log-level",
+            "ERROR",
+            "-o",
+            str(csv_path),
+        ]
+    )
 
     target = tmp_path / "sorted"
     main(
         [
+            "organize",
             "move",
             str(csv_path),
             str(target),
@@ -158,11 +185,11 @@ def test_move_command_renames_files_flat(tmp_path: Path) -> None:
     _make_takeout_meta(img, taken)
 
     csv_path = tmp_path / "audit.csv"
-    main(["parse", str(img), "--log-level", "ERROR", "-o", str(csv_path)])
+    main(["organize", "parse", str(img), "--log-level", "ERROR", "-o", str(csv_path)])
 
     best_name = _read_csv_value(csv_path, "best_name")
     target = tmp_path / "sorted"
-    main(["move", str(csv_path), str(target), "--log-level", "ERROR"])
+    main(["organize", "move", str(csv_path), str(target), "--log-level", "ERROR"])
 
     expected = target / best_name
     assert expected.is_file()
@@ -178,11 +205,31 @@ def test_move_command_dry_run_does_not_rename(tmp_path: Path) -> None:
     _make_takeout_meta(img, taken)
 
     csv_path = tmp_path / "audit.csv"
-    main(["parse", str(img), "--log-level", "ERROR", "-o", str(csv_path)])
+    main(["organize", "parse", str(img), "--log-level", "ERROR", "-o", str(csv_path)])
 
     target = tmp_path / "sorted"
     original_mtime = img.stat().st_mtime
-    main(["move", str(csv_path), str(target), "--dry-run", "--log-level", "ERROR"])
+    main(["organize", "move", str(csv_path), str(target), "--dry-run", "--log-level", "ERROR"])
 
     assert img.is_file()
     assert img.stat().st_mtime == original_mtime
+
+
+def test_global_log_level_before_command_group(tmp_path: Path) -> None:
+    img = tmp_path / "photo.jpg"
+    _create_image(img, exif_datetime=datetime(2023, 3, 15, 8, 0, 0))
+    csv_path = tmp_path / "audit.csv"
+
+    assert main(["--log-level", "ERROR", "organize", "parse", str(img), "-o", str(csv_path)]) == 0
+    assert csv_path.is_file()
+
+
+def test_organize_inspect_json_output(tmp_path: Path, capsys: Any) -> None:
+    taken = datetime(2023, 3, 15, 8, 0, 0)
+    img = tmp_path / "photo.jpg"
+    _create_image(img, exif_datetime=taken)
+
+    assert main(["organize", "inspect", str(img), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["selected"] == taken.isoformat()
+    assert payload["date_conflict"] is False

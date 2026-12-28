@@ -8,7 +8,7 @@ from typing import Any
 
 from PIL import ExifTags, Image
 
-from memory_lane.__main__ import main
+from memory_lane.cli import main
 
 EXIF_FORMAT = "%Y:%m:%d %H:%M:%S"
 
@@ -88,8 +88,8 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> Path:
 
 
 def parse(csv_path: Path, *files: Path) -> list[dict[str, str]]:
-    """Run ``memory-lane parse`` and return the CSV rows."""
-    assert main(["parse", *map(str, files), "-o", str(csv_path)]) == 0
+    """Run ``memory-lane organize parse`` and return the CSV rows."""
+    assert main(["organize", "parse", *map(str, files), "-o", str(csv_path)]) == 0
     return read_csv(csv_path)
 
 
