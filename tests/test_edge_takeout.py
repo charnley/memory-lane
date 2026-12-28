@@ -1,6 +1,6 @@
 """Edge cases for finding the Takeout JSON that belongs to a photo.
 
-A missed side-car means a missing date and a file named ``unknown_date``.
+A missed side-car means a missing date and a file named ``nodate_…``.
 """
 
 from datetime import datetime

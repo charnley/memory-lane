@@ -26,7 +26,7 @@ from typing import Any, Iterable, Optional
 
 import polars as pl
 
-from memory_lane import format_best_name, get_filename_hash
+from memory_lane import format_best_name, get_filename_hash, safe_stem
 from memory_lane.constants import SUPPORTED_EXTENSIONS
 from memory_lane.file_funcs import (
     get_author,
@@ -34,6 +34,7 @@ from memory_lane.file_funcs import (
     get_datetime_sources,
     get_gps,
     has_date_conflict,
+    has_month_first,
     has_suspicious_date,
     looks_resaved,
     select_capture_source,
@@ -91,11 +92,11 @@ def _iter_paths(files: list[str]) -> Iterable[Path]:
             logging.warning("Path not found or not a regular file: %s", path)
 
 
-def _parse_row(path: Path) -> dict:
+def _parse_row(path: Path, *, month_first: bool) -> dict:
     """Extract everything the audit CSV needs to know about one file."""
     suffix = path.suffix.lower()
     file_hash = get_filename_hash(path)
-    sources = get_datetime_sources(path)
+    sources = get_datetime_sources(path, month_first=month_first)
     date_source = select_capture_source(sources, suffix)
     dt = sources[date_source] if date_source is not None else None
     author = get_author(path)
@@ -128,7 +129,7 @@ def _parse_row(path: Path) -> dict:
         "author": author,
         "hash": file_hash,
         "origin": origin_value,
-        "best_name": format_best_name(dt, file_hash, suffix),
+        "best_name": format_best_name(dt, file_hash, path.name),
         "gps_latitude": lat,
         "gps_longitude": lon,
         "has_takeout": find_takeout_metadata(path) is not None,
@@ -168,14 +169,14 @@ def parse_media(args: argparse.Namespace) -> int:
             continue
 
         try:
-            row = _parse_row(path)
+            row = _parse_row(path, month_first=args.month_first)
         except Exception as exc:
             logging.error("Failed to parse %s: %s", path, exc)
             # Keep the file in the CSV, so that it cannot be forgotten.
             row = {
                 "path": str(path),
                 "filename": path.name,
-                "best_name": path.name,
+                "best_name": f"{safe_stem(path.name) or 'unnamed'}{suffix}",
                 "errors": ErrorTag.PARSE_FAILED.value,
             }
         else:
@@ -188,6 +189,13 @@ def parse_media(args: argparse.Namespace) -> int:
     if unsupported:
         summary = ", ".join(f"{count} {suffix}" for suffix, count in unsupported.most_common())
         logging.warning("Not in the CSV, unsupported file types: %s", summary)
+
+    american = sum(has_month_first(row["filename"]) for row in rows)
+    if american and not args.month_first:
+        logging.warning(
+            "%d filenames have a date with the month first. If they all do, use --month-first",
+            american,
+        )
 
     _log_tag_summary(rows)
     df = pl.DataFrame(rows, schema=_SCHEMA)
@@ -358,6 +366,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
         help="Logging verbosity",
     )
+    parse_parser.add_argument(
+        "--month-first",
+        action="store_true",
+        help="Read dates like 08-03-2024 in filenames as 3 August. The default is 8 March. "
+        "Only matters if both are possible.",
+    )
     parse_parser.set_defaults(func=parse_media)
 
     resolve_parser = subparsers.add_parser(
@@ -451,6 +465,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
         help="Logging verbosity",
     )
+    inspect_parser.add_argument(
+        "--month-first",
+        action="store_true",
+        help="Read dates like 08-03-2024 in filenames as 3 August. The default is 8 March. "
+        "Only matters if both are possible.",
+    )
     inspect_parser.set_defaults(func=inspect_media_cmd)
 
     args = parser.parse_args(argv)
@@ -487,7 +507,7 @@ def _print_inspect(result: dict) -> None:
 def inspect_media_cmd(args: argparse.Namespace) -> int:
     """Inspect a single media file and print every date source."""
     path = args.path
-    result = inspect_media(path)
+    result = inspect_media(path, month_first=args.month_first)
     if "error" in result:
         logging.error(result["error"])
         return 1

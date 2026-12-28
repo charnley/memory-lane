@@ -37,9 +37,9 @@ _FILENAME_DATE_PATTERNS = [
         _Y_M_D + r"(?:[ _]| at )(?P<hour>\d{2})\.(?P<minute>\d{2})\.(?P<second>\d{2})(?! ?[AP]M)",
         # 2024-01-20-1256-42.ext
         _Y_M_D + r"-(?P<hour>\d{2})(?P<minute>\d{2})-(?P<second>\d{2})",
-        # Photo 20-01-2024, 12 56 42.ext
-        r"(?<!\d)(?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{4}), "
-        r"(?P<hour>\d{2}) (?P<minute>\d{2}) (?P<second>\d{2})",
+        # Photo 20-01-2024, 12 56 42.ext, or with the month first
+        r"(?<!\d)(?P<first>\d{2})-(?P<other>\d{2})-(?P<year>(?:19|20)\d{2})(?!\d)"
+        r"(?:, (?P<hour>\d{2}) (?P<minute>\d{2}) (?P<second>\d{2}))?",
         # 20240120-12.56 - original name.ext. Before the next, as that name may be in UTC.
         _YMD + r"-(?P<hour>\d{2})\.(?P<minute>\d{2}) - ",
         # VID_20120323_165044.ext / 20160703_095609.ext / Screenshot_20200101-120000.ext
@@ -72,23 +72,46 @@ def is_epoch_sentinel(dt: datetime.datetime) -> bool:
     return False
 
 
-def _parse_filename_datetime(file_path: Path) -> Optional[datetime.datetime]:
-    """Try to extract a capture date from the filename."""
+def _parse_filename_datetime(
+    file_path: Path, *, month_first: bool = False
+) -> Optional[datetime.datetime]:
+    """Try to extract a capture date from the filename.
+
+    *month_first* is for names with American dates, like ``08-03-2024`` for 3 August.
+    """
     text = file_path.stem
     for pattern in _FILENAME_DATE_PATTERNS:
         match = pattern.search(text)
         if not match:
             continue
-        try:
-            found = {name: int(value) for name, value in match.groupdict().items()}
-            date = datetime.date(found["year"], found["month"], found["day"])
-            time = datetime.time(
-                found.get("hour", 0), found.get("minute", 0), found.get("second", 0)
-            )
-            return datetime.datetime.combine(date, time)
-        except ValueError:
-            continue
+        found = {name: int(value) for name, value in match.groupdict().items() if value}
+        if "first" in found:
+            orders = [("day", "month"), ("month", "day")]
+            if month_first:
+                orders.reverse()
+        else:
+            orders = [("", "")]
+        for first, other in orders:
+            # If one order is impossible, as in 08-24-2024, it must be the other.
+            parts = {**found, first: found.get("first", 0), other: found.get("other", 0)}
+            try:
+                return datetime.datetime(
+                    parts["year"],
+                    parts["month"],
+                    parts["day"],
+                    parts.get("hour", 0),
+                    parts.get("minute", 0),
+                    parts.get("second", 0),
+                )
+            except ValueError:
+                continue
     return None
+
+
+def has_month_first(filename: str) -> bool:
+    """Return True if the name has a date that is only possible with the month first."""
+    match = re.search(r"(?<!\d)(\d{2})-(\d{2})-(?:19|20)\d{2}(?!\d)", filename)
+    return match is not None and int(match[1]) <= 12 < int(match[2]) <= 31
 
 
 def _embedded_capture_datetime(file_path: Path) -> Optional[datetime.datetime]:
@@ -113,19 +136,21 @@ def _takeout_capture_datetimes(
     )
 
 
-def get_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.datetime]]:
+def get_datetime_sources(
+    file_path: Path, *, month_first: bool = False
+) -> dict[str, Optional[datetime.datetime]]:
     """Return all candidate capture dates found for a file and its companion.
 
     These are the dates of :func:`_get_own_datetime_sources`, plus ``companion``: for
     the video of a Live Photo, the local time at which the picture was taken.
     """
-    sources = _get_own_datetime_sources(file_path)
+    sources = _get_own_datetime_sources(file_path, month_first=month_first)
     sources["companion"] = None
     picture = find_companion(file_path)
     if picture is None:
         return sources
 
-    picture_sources = _get_own_datetime_sources(picture)
+    picture_sources = _get_own_datetime_sources(picture, month_first=month_first)
     source = select_capture_source(picture_sources, picture.suffix)
     if source in ("json_photo", "json_creation"):
         # One JSON describes both files. It is not local time, so do not claim that.
@@ -154,7 +179,9 @@ def find_companion(file_path: Path) -> Optional[Path]:
     return None
 
 
-def _get_own_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.datetime]]:
+def _get_own_datetime_sources(
+    file_path: Path, *, month_first: bool = False
+) -> dict[str, Optional[datetime.datetime]]:
     """Return all candidate capture dates found for the file itself.
 
     Keys:
@@ -166,7 +193,7 @@ def _get_own_datetime_sources(file_path: Path) -> dict[str, Optional[datetime.da
       - ``filename``: date parsed from the filename
     """
     photo_taken, creation = _takeout_capture_datetimes(file_path)
-    from_filename = _parse_filename_datetime(file_path)
+    from_filename = _parse_filename_datetime(file_path, month_first=month_first)
     is_video = file_path.suffix.lower() in VIDEO_EXTENSIONS
     embedded_local = video_funcs.get_local_capture_datetime(file_path) if is_video else None
     embedded = _embedded_capture_datetime(file_path) if embedded_local is None else None

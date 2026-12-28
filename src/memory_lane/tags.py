@@ -25,7 +25,7 @@ class _Tag(str, Enum):
 class WarningTag(_Tag):
     """Something is missing or uncertain. The file is still moved."""
 
-    NO_DATE = "no_date", "no date found, so the file is named unknown_date"
+    NO_DATE = "no_date", "no date found, so the file is named nodate_ and its old name"
     UPLOAD_DATE = "upload_date", "only the upload time is known, not when it was taken"
     UTC_TIME = "utc_time", "time is UTC, so it can be hours off from local time"
     MAYBE_RESAVED = (

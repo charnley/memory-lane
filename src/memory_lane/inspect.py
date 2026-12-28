@@ -68,7 +68,7 @@ def _inspect_video_metadata(path: Path) -> dict[str, Any]:
     return result
 
 
-def inspect_media(path: Path) -> dict[str, Any]:
+def inspect_media(path: Path, *, month_first: bool = False) -> dict[str, Any]:
     """Collect every capture date source available for *path*."""
     if not path.is_file():
         return {"path": str(path), "error": "not a file"}
@@ -82,7 +82,7 @@ def inspect_media(path: Path) -> dict[str, Any]:
         }
 
     try:
-        datetime_sources = get_datetime_sources(path)
+        datetime_sources = get_datetime_sources(path, month_first=month_first)
     except Exception as exc:
         return {"path": str(path), "error": f"could not read {path}: {exc}"}
 

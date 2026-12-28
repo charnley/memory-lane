@@ -5,9 +5,10 @@ from pathlib import Path
 from typing import Callable
 
 import pytest
-from helpers import make_image, make_sidecar, parse
+from helpers import make_image, make_sidecar, parse, read_csv
 
 from memory_lane import video_funcs
+from memory_lane.__main__ import main
 from memory_lane.file_funcs import (
     _parse_filename_datetime,
     get_capture_datetime,
@@ -163,7 +164,9 @@ def test_upload_date_gets_a_warning(tmp_path: Path) -> None:
         ("WhatsApp Image 2024-08-24 at 16.17.35.jpeg", datetime(2024, 8, 24, 16, 17, 35)),
         ("WhatsApp Image 2024-08-24 at 10.17.35 PM.jpeg", datetime(2024, 8, 24)),
         ("IMG-20240824-WA0012.jpg", datetime(2024, 8, 24)),
-        ("Photo 08-24-2024, 16 17 35.jpg", None),
+        ("Photo 08-24-2024, 16 17 35.jpg", datetime(2024, 8, 24, 16, 17, 35)),
+        ("party 24-08-2024.jpg", datetime(2024, 8, 24)),
+        ("Photo 31-02-2024.jpg", None),
         ("1000013391.jpg", None),
     ],
 )
@@ -174,6 +177,30 @@ def test_dates_in_filenames(tmp_path: Path, name: str, expected: datetime | None
     time with PM only the date is used, instead of being 12 hours off.
     """
     assert _parse_filename_datetime(tmp_path / name) == expected
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [([], "2024-03-08-1617-35"), (["--month-first"], "2024-08-03-1617-35")],
+)
+def test_ambiguous_date_is_european_unless_told_otherwise(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, options: list[str], expected: str
+) -> None:
+    """``08-03-2024`` can be 8 March or 3 August, and nothing in the name tells which.
+
+    ``08-24-2024`` can only be American. If there is one of those, the others in the
+    folder probably are too, so suggest the option.
+    """
+    files = [
+        make_image(tmp_path / "Photo 08-03-2024, 16 17 35.jpg", color=1),
+        make_image(tmp_path / "Photo 08-24-2024, 16 17 35.jpg", color=2),
+    ]
+    audit = tmp_path / "audit.csv"
+    assert main(["parse", *map(str, files), "-o", str(audit), *options]) == 0
+    ambiguous, american = read_csv(audit)
+    assert ambiguous["best_name"].startswith(expected)
+    assert american["best_name"].startswith("2024-08-24-1617-35")
+    assert ("use --month-first" in caplog.text) == (not options)
 
 
 @pytest.mark.parametrize(

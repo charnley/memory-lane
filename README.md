@@ -74,7 +74,7 @@ that flags missing or uncertain metadata:
 
 | Warning | Meaning |
 |---|---|
-| ``no_date`` | No date found, so the file is named ``unknown_date`` |
+| ``no_date`` | No date found, so the file is named ``nodate_`` and its old name |
 | ``upload_date`` | Only the upload time is known, not when it was taken |
 | ``utc_time`` | The time is UTC, so it can be hours off from local time |
 | ``maybe_resaved`` | From a chat or other app, so the date may be when it was saved |
@@ -125,7 +125,13 @@ Files from chat apps such as WhatsApp have often lost their date, or have the ti
 which they were saved. There is no way to know, so the best date available is used,
 with the ``maybe_resaved`` warning. Correct them with ``resolve --file`` if you know better.
 
-Dates like ``24-08-2024`` in filenames are read with the day first.
+Dates like ``03-08-2024`` in filenames are read with the day first, unless that is
+impossible, as in ``08-24-2024``. If a folder has American dates, use
+``parse --month-first``. ``parse`` tells you if it finds such names.
+
+Files without any date are named after their old name, like
+``nodate_group_9_jimmy-42255.png`` for ``group_9 jimmy.png``. Spaces and other characters
+that need escaping in a shell are replaced by ``_``.
 
 The video of a Live Photo (``IMG_1.HEIC`` + ``IMG_1.MOV``) takes its date from the
 picture, so that they sort together. This is the ``companion`` date. It also takes the

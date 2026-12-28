@@ -1,5 +1,7 @@
 import datetime
 import hashlib
+import re
+import unicodedata
 from pathlib import Path, PosixPath
 from typing import Any
 
@@ -18,6 +20,10 @@ from memory_lane.file_funcs import get_author, get_datetime
 from memory_lane.formats.google_photos import looks_like_takeout_dump
 
 BUF_SIZE = 65536
+
+NO_DATE_PREFIX = "nodate_"
+# Filenames can be 255 bytes, and a letter up to 4 bytes.
+_MAX_STEM_LENGTH = 50
 
 _SCHEMA: dict[str, Any] = {
     COLUMN_FILENAME: pl.String,
@@ -54,7 +60,7 @@ def enumerate_files(dir: Path, recursive: bool | None = None) -> pl.DataFrame:
         dt = get_datetime(x)
         author = get_author(x)
         rel_path = str(x.relative_to(dir))
-        best_name = format_best_name(dt, file_hash, Path(rel_path).suffix)
+        best_name = format_best_name(dt, file_hash, rel_path)
 
         rows.append(
             {
@@ -107,18 +113,31 @@ def cut_duplicates(pdf: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
     return pl.DataFrame(duplicate_rows, schema=_SCHEMA), pl.DataFrame(unique_rows, schema=_SCHEMA)
 
 
-def format_best_name(dt: datetime.datetime | None, file_hash: str, suffix: str) -> str:
-    """Build ``<date>-<short hash><suffix>``."""
+def safe_stem(filename: str) -> str:
+    """Return the name without extension, with only characters that need no escaping.
+
+    Letters such as ``æ`` and ``é`` are fine in a shell, so they are kept.
+    """
+    # macOS stores é as e + accent. Combine them, or the accent is lost.
+    stem = unicodedata.normalize("NFC", Path(filename).stem)
+    stem = re.sub(r"[^\w.-]+", "_", stem)
+    stem = re.sub(r"_*-[_-]*|_{2,}", lambda m: "-" if "-" in m[0] else "_", stem)
+    # A leading dash looks like an option, and a leading dot hides the file.
+    return stem.strip("_-.")
+
+
+def format_best_name(dt: datetime.datetime | None, file_hash: str, filename: str) -> str:
+    """Build ``<date>-<short hash>.<ext>``, or ``nodate_<name>-<short hash>.<ext>``."""
+    short_hash = file_hash[:5]
+    suffix = Path(filename).suffix.lower()
     if dt is not None:
-        str_date = dt.strftime(DATE_FORMAT)
-    else:
-        str_date = "unknown_date"
-    return f"{str_date}-{file_hash[:5]}{suffix}"
+        return f"{dt.strftime(DATE_FORMAT)}-{short_hash}{suffix}"
+    # Do not repeat what we added ourselves, when a renamed file is parsed again.
+    stem = safe_stem(filename).removeprefix(NO_DATE_PREFIX).removesuffix(short_hash)
+    stem = stem.rstrip("_-.")[:_MAX_STEM_LENGTH].rstrip("_-.")
+    return f"{NO_DATE_PREFIX}{stem or 'unnamed'}-{short_hash}{suffix}"
 
 
 def get_best_name(row: dict[str, Any]) -> str:
     """Build a destination filename from a row dictionary."""
-    dt = row[COLUMN_DATETIME]
-    suffix = Path(row[COLUMN_FILENAME]).suffix
-    file_hash = row[COLUMN_HASH]
-    return format_best_name(dt, file_hash, suffix)
+    return format_best_name(row[COLUMN_DATETIME], row[COLUMN_HASH], row[COLUMN_FILENAME])
